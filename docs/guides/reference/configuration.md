@@ -46,7 +46,7 @@ The [A2A surface](../use/a2a-surface.md) reads these command-line flags.
 
 ## Every adapter
 
-`dac-codex-adapter`, `dac-e2b-adapter`, `dac-s3-adapter` and `dac-github-adapter` all read these. An adapter authenticates with either
+`dac-codex-adapter`, `dac-e2b-adapter`, `dac-s3-adapter`, `dac-github-adapter` and `dac-kubernetes-adapter` all read these. An adapter authenticates with either
 `DAC_ADAPTER_TOKEN_FILE` or the four client-credentials variables.
 
 | Variable | Required | Default | Meaning |
@@ -89,6 +89,20 @@ The environment adapter for E2B sandboxes.
 | `DAC_E2B_STATE` | yes | | Path of the adapter's persistent journal file. |
 | `DAC_E2B_SANDBOX_TIMEOUT` | no | `1h` | How long a sandbox may live before E2B stops it. The Hobby plan allows up to `1h`, the Pro plan up to `24h`; a longer value fails every provision. |
 | `DAC_ENVIRONMENT_ATTACH_KEY_FILE` | no | | File holding the key shared with the runtime adapter. When set, each sandbox starts an exec-server the runtime adapter attaches to, which needs a template that includes it. |
+
+## dac-kubernetes-adapter
+
+The [Kubernetes environment adapter](../deploy/kubernetes-environments.md) runs one exec-server pod per attempt.
+
+| Variable | Required | Default | Meaning |
+|---|---|---|---|
+| `DAC_KUBE_NAMESPACE` | yes | | Dedicated namespace for attempt pods, their services, and the network policy. |
+| `DAC_KUBE_RUNTIME_NAMESPACE` | yes | | Namespace of the runtime adapter pods allowed to reach the exec server. |
+| `DAC_KUBE_RUNTIME_CLASS` | yes | | RuntimeClass of the environment pods. |
+| `DAC_KUBE_IMAGE` | yes | | Digest-pinned image containing a compatible Codex exec server and workspace tools. |
+| `DAC_KUBE_PROXY` | yes | | Stable HTTP proxy IP and TCP port, such as `10.0.1.20:3128`. |
+| `DAC_KUBE_STATE` | yes | | Persistent journal file on a writable volume. |
+| `DAC_ENVIRONMENT_ATTACH_KEY_FILE` | yes | | File holding at least 32 bytes of key material shared with the runtime adapter. |
 
 ## dac-s3-adapter
 

@@ -62,7 +62,7 @@ Work locally in this order, with a verified checkpoint at each boundary.
 | Per-owner binding and spending account, route-level service restrictions, and reversible suspend | Shared-tenant use of the native provisioner |
 | Public card skills, and optional agent description | Card conformance and discovery |
 | Authenticated follow-up semantics, review actions and artifact representation | A2A work beyond the first message |
-| Kubernetes environment provider and egress verification | Kubernetes deployment without E2B |
+| Live Kubernetes command and egress verification | Kubernetes deployment without E2B |
 
 The first checkpoint is observable provisioning against the public API. The A2A surface and the
 Kubernetes adapter each have an independent end-to-end gate.
@@ -114,7 +114,17 @@ fixture. The card discovery link is tested across creation, revision, and retire
 
 The standalone provisioning client does not implement the native `AgentProvisioner` interface.
 Native wiring depends on a shared mapping for agent readiness, per-owner credentials and spending,
-and suspend. The Kubernetes environment adapter remains open. A2A clients use dac-plane's structured
+and suspend. A2A clients use dac-plane's structured
 interaction data for replies. An owner can approve a visible connector proposal once by echoing its
 digest. General action approval grants, message history, and exact task-list totals remain outside
 the verified flow. The release pipeline still needs to produce the signed image digest.
+
+## Kubernetes environment checkpoint
+
+`dac-kubernetes-adapter` uses adapterkit and a durable environment journal. The fake API race
+test proved deterministic pod creation, replay across a restart, recovery when a create response
+is lost, and separate readiness and deletion evidence. It also verified the workload and proxy
+policy manifests. The arm64 build, Dockerfile check, E2B regression tests and existing adapter
+protocol conformance suites passed. The [deployment guide](../docs/guides/deploy/kubernetes-environments.md)
+defines the remaining live checks. The local kind node image download has not completed, so live
+command execution, RuntimeClass behavior, and CNI enforcement remain unverified.
