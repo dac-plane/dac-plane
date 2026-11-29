@@ -66,6 +66,8 @@ The blocking form waits up to 20 seconds for an input request or final state. If
 with the same message or call `SubscribeToTask` with the returned task ID when you have it. Streaming
 returns the current task, then status and artifact updates. A caller can resume with the SSE event ID.
 Streams end at an input request, a final state, or the connection's two-minute limit.
+Each surface process allows up to 32 concurrent streams and blocking sends. At capacity it returns
+HTTP 429 with `Retry-After`. Use the same message ID when retrying a send.
 
 An input request carries a structured action and the versions it references. Send one data part with the
 same task and context IDs and a new stable message ID:

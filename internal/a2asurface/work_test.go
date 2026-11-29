@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
@@ -13,6 +14,22 @@ import (
 
 	"github.com/google/uuid"
 )
+
+func TestTaskWaitLimit(t *testing.T) {
+	h := &handler{waitSlots: make(chan struct{}, 1)}
+	if !h.acquireTaskWait(httptest.NewRecorder()) {
+		t.Fatal("available slot was refused")
+	}
+	w := httptest.NewRecorder()
+	if h.acquireTaskWait(w) || w.Code != http.StatusTooManyRequests || w.Header().Get("Retry-After") != "1" {
+		t.Fatalf("overflow response: %d %v", w.Code, w.Header())
+	}
+	h.releaseTaskWait()
+	if !h.acquireTaskWait(httptest.NewRecorder()) {
+		t.Fatal("released slot was not reused")
+	}
+	h.releaseTaskWait()
+}
 
 func TestWorkLifecycleUsesSurfaceAPI(t *testing.T) {
 	const api = "/v1/tenants/" + tenantID

@@ -18,8 +18,9 @@ import (
 )
 
 const (
-	agentRoute = "/a2a/v1/tenants/{tenant}/agents/{agent}"
-	version    = "1.0"
+	agentRoute   = "/a2a/v1/tenants/{tenant}/agents/{agent}"
+	version      = "1.0"
+	maxTaskWaits = 32
 )
 
 // New serves tenant-scoped A2A discovery and RPC using only the configured Surface API.
@@ -34,6 +35,7 @@ func New(publicOrigin, surfaceOrigin string, transport http.RoundTripper) (http.
 	}
 	h := &handler{
 		public: public, surface: surface,
+		waitSlots: make(chan struct{}, maxTaskWaits),
 		client: &http.Client{
 			Transport:     transport,
 			Timeout:       10 * time.Second,
@@ -59,6 +61,7 @@ func origin(raw string) (url.URL, error) {
 type handler struct {
 	public, surface url.URL
 	client          *http.Client
+	waitSlots       chan struct{}
 }
 
 // Agent data is projected from the published Surface API fields. In particular,

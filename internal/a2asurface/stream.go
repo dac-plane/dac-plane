@@ -12,10 +12,25 @@ import (
 
 func (h *handler) subscribe(w http.ResponseWriter, r *http.Request, e endpoint, call rpcRequest) {
 	id, ok := taskParam(w, call)
-	if ok {
+	if ok && h.acquireTaskWait(w) {
+		defer h.releaseTaskWait()
 		h.streamTask(w, r, e, call.ID, id, true)
 	}
 }
+
+// A shared limit bounds upstream polling across streams and blocking sends.
+func (h *handler) acquireTaskWait(w http.ResponseWriter) bool {
+	select {
+	case h.waitSlots <- struct{}{}:
+		return true
+	default:
+		w.Header().Set("Retry-After", "1")
+		httpFailure(w, http.StatusTooManyRequests)
+		return false
+	}
+}
+
+func (h *handler) releaseTaskWait() { <-h.waitSlots }
 
 func interrupted(state string) bool {
 	switch state {
@@ -99,7 +114,7 @@ func (h *handler) waitTask(w http.ResponseWriter, r *http.Request, e endpoint, i
 }
 
 func (h *handler) followTask(ctx context.Context, e endpoint, task, cursor string, emit func(taskView, string) bool) {
-	ticker := time.NewTicker(250 * time.Millisecond)
+	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()
 	for {
 		select {

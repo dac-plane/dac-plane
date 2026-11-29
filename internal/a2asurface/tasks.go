@@ -118,6 +118,12 @@ func (h *handler) sendMessage(w http.ResponseWriter, r *http.Request, e endpoint
 		writeRPCError(w, call.ID, -32003, "Push notifications are unavailable")
 		return
 	}
+	if call.Method == "SendStreamingMessage" || !args.Configuration.ReturnImmediately {
+		if !h.acquireTaskWait(w) {
+			return
+		}
+		defer h.releaseTaskWait()
+	}
 	id := args.Message.Task
 	if id == "" {
 		id = args.Message.Context
