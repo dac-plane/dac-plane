@@ -16,6 +16,8 @@ cleanup() {
         if ((status != 0)); then
             kubectl get pods,services,networkpolicies -A -o wide || true
             kubectl -n dac-plane-environments get events --sort-by=.lastTimestamp || true
+            kubectl -n dac-plane-environments logs -l dac-plane.dev/environment=kubernetes \
+                --all-containers --prefix --tail=30 || true
         fi
         "$kind_bin" delete cluster --name "$cluster" || true
     fi
@@ -80,7 +82,13 @@ KUBE_QUALIFICATION_SIDECAR=$(pin "$sidecar")
 docker run -d --name "$proxy" --network kind --entrypoint /bin/sh "$workload" -ec \
     'mkdir -p /tmp/proxy; printf ready >/tmp/proxy/index.html; httpd -f -p 3128 -h /tmp/proxy & exec httpd -f -p 3129 -h /tmp/proxy'
 proxy_ip=$(docker inspect "$proxy" --format '{{(index .NetworkSettings.Networks "kind").IPAddress}}')
-test -n "$proxy_ip"
+if [[ ! "$proxy_ip" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]] ||
+    ! docker exec "$proxy" curl --noproxy '*' -fsS --retry 5 --retry-connrefused --max-time 2 \
+        http://127.0.0.1:3128/ http://127.0.0.1:3129/ >/dev/null; then
+    docker logs "$proxy" >&2
+    echo "qualification proxy did not start on the kind network" >&2
+    exit 1
+fi
 export KUBE_QUALIFICATION_PROXY="$proxy_ip:3128"
 
 kubectl create namespace dac-plane

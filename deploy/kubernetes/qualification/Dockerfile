@@ -1,5 +1,5 @@
 FROM alpine:3.23@sha256:469c9ea410b9215eaee7976ba6c0639039b444be8e5d638f7abbada189971eb2 AS workload
-RUN apk add --no-cache bash curl
+RUN apk add --no-cache bash busybox-extras curl
 COPY codex /usr/local/bin/codex
 COPY qualification.test /usr/local/bin/qualification.test
 

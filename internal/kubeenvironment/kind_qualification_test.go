@@ -58,7 +58,10 @@ func TestKindEnvironment(t *testing.T) {
 	defer state.Close()
 	key := []byte("dac-plane disposable qualification key")
 	image := os.Getenv("KUBE_QUALIFICATION_WORKLOAD")
-	proxy := netip.MustParseAddrPort(os.Getenv("KUBE_QUALIFICATION_PROXY"))
+	proxy, err := netip.ParseAddrPort(os.Getenv("KUBE_QUALIFICATION_PROXY"))
+	if err != nil {
+		t.Fatalf("qualification proxy address: %v", err)
+	}
 	handler, err := New(Config{
 		Origin:    kubectl(nil, "config", "view", "--minify", "-o", "jsonpath={.clusters[0].cluster.server}"),
 		TokenFile: tokenPath, Namespace: qualificationNamespace, RuntimeNamespace: "dac-plane", RuntimeClass: "qualification",
