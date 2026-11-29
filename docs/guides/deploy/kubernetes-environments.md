@@ -41,6 +41,12 @@ first. Workspaces are ephemeral. Persist outputs as task artifacts before the at
 
 ## Qualify the deployment
 
+Run `just test-kubernetes-qualification` with Docker, kubectl, and OpenSSL installed. It creates
+and removes a disposable kind cluster and checks the real Kubernetes API, a Codex exec-server
+command over WSS, the workload credential mounts, proxy egress, and pod and service deletion.
+It uses kind's `runc` handler. Repeat the checks below with the RuntimeClass, proxy, and CNI
+that you deploy.
+
 Run a task that writes a marker in its workspace and read it back through the runtime adapter.
 Check that the marker is inside the attempt pod and absent from the runtime pod. From inside the
 workload verify that the service account token path is absent, that the named proxy is reachable,

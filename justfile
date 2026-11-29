@@ -13,6 +13,7 @@ github_adapter_dir := "adapters/github"
 tools_dir := ".work/tools"
 govulncheck_version := "v1.9.0"
 actionlint_version := "v1.7.12"
+kind_version := "v0.32.0"
 trivy_version := "0.76.1"
 lychee_version := "0.24.2"
 redoc_version := "2.5.4"
@@ -46,7 +47,7 @@ ci-fast: fmt-check mod-check notices-check deps-check test-release-scripts vet v
 # Full local equivalent of the parallel GitHub PR checks. This is intentionally
 # slower and is best used for final local verification or CI diagnosis.
 [group('ci')]
-ci: ci-fast test-integration-other-race test-security-race image-repro test-stack test-operations
+ci: ci-fast test-integration-other-race test-security-race image-repro test-stack test-operations test-kubernetes-qualification
 
 # Rewrite Go files into gofmt style
 [group('dev')]
@@ -881,6 +882,11 @@ _redoc:
 [group('check')]
 lint-workflows: (_tool "actionlint" "github.com/rhysd/actionlint/cmd/actionlint" actionlint_version)
     {{ tools_dir }}/actionlint-{{ actionlint_version }}/actionlint
+
+# Exercise the Kubernetes environment adapter against an isolated kind cluster.
+[group('test')]
+test-kubernetes-qualification: (_tool "kind" "sigs.k8s.io/kind" kind_version)
+    deploy/kubernetes/qualification/run.sh "$PWD/{{ tools_dir }}/kind-{{ kind_version }}/kind"
 
 # Install a pinned tool into .work/tools/<name>-<version> unless present. The
 # checksum database verifies it, it stays out of go.mod, and CI caches the
