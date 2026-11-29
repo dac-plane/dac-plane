@@ -56,6 +56,21 @@ Each revision is kept: `GET /agents/{agent}/revisions/{revision}` reads the prof
 `POST /agents/{agent}/retire`, with `If-Match`, stops new tasks from being delegated to the agent. Its revisions and
 its tasks stay readable, and its name is free for a new agent.
 
+## Provision agents from an orchestrator
+
+Register the runtime and environment for the tenant. Create a dedicated service principal with `provision principal`
+using `-kind service`, and bind the orchestrator's OIDC issuer and subject with `provision bind`. Use its access token
+for the Surface API audience. See [the provisioning commands](../reference/cli.md#provision).
+
+The orchestrator uses the same agent routes as other Surface API clients. Save the returned `agent_id` and use it to
+read the agent and its revisions. Keep the `Idempotency-Key` with each logical write so retries reuse the same key and
+payload. Use the current agent's ETag for revisions and retirement. The bound principal that creates the record owns
+those writes. Other principals in the same tenant may read the agent, so give an orchestrator that needs isolation
+its own tenant.
+
+`active` means the record can be named in a task submission. For A2A routing, an orchestrator also needs an agent-card
+URL and a reachable A2A endpoint. That integration is tracked in [#187](https://github.com/dac-plane/dac-plane/issues/187).
+
 ## Delegate a task
 
 Give `agent_id` in place of the providers. A provider you do give overrides the agent's default.

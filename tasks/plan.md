@@ -1,33 +1,83 @@
-# List tasks and providers
+# dac-plane provisioning and A2A surface
 
-Tracker: https://github.com/dac-plane/dac-plane/issues/155, https://github.com/dac-plane/dac-plane/issues/156
-Branch: `feat/155-156-task-and-provider-lists`, from `main` at `dae26d7`.
-Decision: `docs/adr/0028-list-tasks-by-creation-and-providers-by-role.md`.
-Needed by: the reference application (#97), which today replays the event stream to list tasks and takes provider
-identifiers from its own configuration.
+Tracker: [#187](https://github.com/dac-plane/dac-plane/issues/187). The dac-plane branch is
+`feat/187-a2a-provisioning`. The reference consumer is
+[another-agentic-system](https://github.com/vymalo/another-agentic-system/tree/5d941b6205c8b061f8baaa8bc1cf2dc8de1a4315).
+Work locally in this order, with a verified checkpoint at each boundary.
 
-## Where the tree stands
+## Findings
 
-| Finding | Evidence | Consequence |
-|---|---|---|
-| No task list; one task is read by identifier | `GET /tasks/{task}`; `POST /tasks` is the only collection route | `GET /tasks` is added beside it. |
-| A reader's visibility is already one filter | `reader.owner()`, `reader.task`, `ListOpenAttention` | The owner filter goes in the query, so a page never holds an unreadable task. |
-| A task's creation time never changes | `task.created_at` | A keyset on `(created_at, task_id)` is stable under submissions; an offset or `updated_at` order is not. |
-| A registration has no name | `provider_registration`: tenant, provider, role, artifact store, update time | A person cannot choose between two runtimes; an optional name is added, set by provisioning. |
-| Connection state lives in one replica | `adapterwire` registry | "Connected" is not listed; the harness mode is the readiness a person needs. |
-| The probe migration holds the next version | `operationstest/00020_rollout_probe.sql` | It moves to 00021, with the version constants and tests that follow it. |
+- The Surface API already creates, lists, reads, revises, and retires agents over HTTPS. The create call
+  requires a tenant's registered runtime and environment. Mutations use `Idempotency-Key`; revision and
+  retirement also use the ETag from the last read. The creating principal owns mutations. See
+  [agent operations](../docs/guides/use/agents.md) and [the contract](../contracts/openapi/surface-v1.json).
+- The orchestrator already has an `AgentProvisioner` port and a platform implementation. Its public
+  `ensure_ready` means ready to receive a message. It requires owner-and-kind isolation and records a
+  spending account on writes. Routing uses the returned name to look up a usable A2A card. The port's
+  suspend and delete semantics also differ from dac-plane's final retirement. A provisioned record
+  alone cannot satisfy that interface. The orchestrator's current client source supports standard
+  A2A 1.0 cards and JSON-RPC. Run interoperability checks for the particular interface this surface
+  advertises.
+- A dedicated service principal can be bound to one tenant now. Agent writes are creator-scoped and
+  ordinary task operations use ownership. The current Surface authenticator has no operation-level
+  agents-and-tasks credential scope. A dedicated tenant and unprivileged binding bound the first
+  slice. Before sharing a tenant, agree on enforceable route restrictions and owner isolation.
+- dac-plane records a role and standing instructions today. Agent descriptions and reusable skills
+  have their own tickets. A card can use the role as its public description and needs a source for
+  advertised skills. Standing instructions are private.
 
-## Stages (one PR)
+## Order and checks
 
-1. ADR-0028, migration 00020 (`display_name`, `task_listing` index), `-name` on `provision register-provider`.
-2. Store: `ListTaskPositions`, `ListProviderListings`, name on `PutProviderRegistration`; schema-19 behaviour.
-3. Application and API: `GET /tasks`, `GET /providers`; schemas, OpenAPI, guide, CLI reference.
-4. Tests: stability under submissions, scoping, filters, provider fields, schema 19, contract agreement.
+1. **Provision a record from the orchestrator side.** Add a focused HTTP client at the orchestrator's
+   integration boundary. Bind the client to one configured tenant and Surface origin. Use the
+   deployment's HTTPS client credentials, keep bearer tokens bounded to that origin, and pass a stable
+   operation key from the caller. Create, read, revise, read the pinned revision, and retire using the
+   public contract. Run through the simulator deployment with a tenant-bound identity. Exercise
+   retries, a stale version and tenant refusal. The dedicated provisioning guide records the contract
+   and local setup. The native orchestrator readiness path stays off until the card and ownership
+   semantics are verified.
+2. **Prove the A2A boundary.** Resolve the card's skills and discovery configuration, owner/account
+   policy and the orchestrator's actual 1.0 client support. Implement a separately runnable adapter
+   to the Surface API under the proposed [ADR-0029](../docs/adr/0029-a2a-surface.md). First serve an
+   authenticated card for an active record, then prove the orchestrator can discover and route to it.
+   Verify wrong-tenant, unknown and retired agents, and the absence of private fields.
+3. **Run one work lifecycle over A2A.** Translate submit, read, list, subscribe and cancel. Prove
+   idempotent message submission, stable task/context correlation, status transitions, event
+   replay/reset and confirmed cancellation. Add one question and then one reviewed artifact.
+   Test the interaction against the simulated stack and an external 1.0 client. Resolve the
+   remaining command semantics before enabling approval or review over the gateway.
+4. **Complete the provisioner and self-hosted deployment.** Wire the native orchestrator port once
+   readiness, account and suspend/delete semantics have a verified mapping. Independently qualify a
+   Kubernetes environment adapter against the kit contract, including a pod per attempt, actual stop,
+   the configured runtime class, absent service account token and enforced egress. Package the
+   qualified surface image by digest and document its configuration. Verify the packaged stack from
+   agent creation through review.
 
-## Acceptance
+## Gaps to track separately
 
-- A surface lists the tasks a principal can read, newest first, page by page.
-- Another principal's tasks are absent unless it is a tenant reader.
-- A page boundary does not skip or repeat a task when tasks are submitted between pages.
-- A surface lists the tenant's runtime and environment providers with what a person needs to choose one.
-- Nothing operator-only appears in the provider list, shown by a test.
+| Gap | When it blocks |
+|---|---|
+| Agent card URL, routable readiness, and 1.0 binding support in the target client | Native orchestrator routing |
+| Per-owner binding and spending account, route-level service restrictions, and reversible suspend | Shared-tenant use of the native provisioner |
+| Public card skills, and optional agent description | Card conformance and discovery |
+| Authenticated follow-up semantics, review actions and artifact representation | A2A work beyond the first message |
+| Kubernetes environment provider and egress verification | Kubernetes deployment without E2B |
+
+The first checkpoint is observable provisioning against the public API. The A2A surface and the
+Kubernetes adapter each have an independent end-to-end gate.
+
+## First checkpoint evidence
+
+The candidate Rust crate is `orchestrator/crates/provisioner-dac-plane` on the local
+`feat/dac-plane-provisioning` branch of the orchestrator checkout. The transport uses the existing
+workspace dependencies. The callable surface is create, read, revise, read revision and retire.
+
+The focused acceptance test passed against dac-plane's actual HTTPS handlers with OIDC verification,
+two service principals, two tenants, and disposable PostgreSQL. It proved stable creation on retry,
+rejection of a changed replay payload, immutable revisions, stale ETag rejection, same-tenant
+non-owner write refusal, cross-tenant refusal and idempotent retirement. This fixture uses provider
+registrations. Running the acceptance test on the complete simulator deployment is a separate check.
+
+`GOTOOLCHAIN=local just test-contracts` and `GOTOOLCHAIN=local just docs-check` passed. The Rust
+test and Clippy passed in an isolated crate using the workspace's pinned direct dependency
+versions. The complete orchestrator workspace build still needs to fetch its pinned Adam source.
