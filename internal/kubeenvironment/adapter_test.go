@@ -238,6 +238,12 @@ func TestAttemptPodLifecycleAndReplay(t *testing.T) {
 	if events, err := state.EventsAfter(stopID, 0); err != nil || len(events) != 0 {
 		t.Fatalf("reported termination inside uncertain create window: %+v %v", events, err)
 	}
+	observe := provision
+	observe.Method, observe.Operation = "observe", "01a18301-0000-7000-8000-000000000019"
+	observe.Arguments = json.RawMessage(`{"environment_ref":"` + resourceRef(attemptID) + `"}`)
+	if got := send(observe); got.Outcome != wire.OutcomeOK || !strings.Contains(string(got.Result), `"state":"unknown"`) {
+		t.Fatalf("observation inside uncertain create window = %+v", got)
+	}
 	if err := state.Update(provisionID, func(op *journal.Operation) error { op.CreateExpires = time.Now().Add(-time.Second); return nil }); err != nil {
 		t.Fatal(err)
 	}

@@ -220,27 +220,37 @@ func (a *Adapter) ensureService(ctx context.Context, p pod) error {
 	return nil
 }
 
-func (a *Adapter) deleteService(ctx context.Context, opTenant, provisionID, podName string) error {
+func (a *Adapter) deleteService(ctx context.Context, opTenant, provisionID, podName string) (bool, error) {
 	path := a.collection("services") + "/" + podName
 	var service struct {
 		Metadata metadata `json:"metadata"`
 	}
 	err := a.call(ctx, http.MethodGet, path, nil, &service)
 	if hasStatus(err, http.StatusNotFound) {
-		return nil
+		return true, nil
 	}
 	if err != nil {
-		return err
+		return false, err
 	}
 	if service.Metadata.UID == "" || service.Metadata.Annotations[annTenant] != opTenant || service.Metadata.Annotations[annOperation] != provisionID {
-		return errors.New("Kubernetes service belongs to another environment")
+		return false, errors.New("Kubernetes service belongs to another environment")
+	}
+	if service.Metadata.DeletionTimestamp != nil {
+		return false, nil
 	}
 	err = a.call(ctx, http.MethodDelete, path, object{"apiVersion": "v1", "kind": "DeleteOptions",
 		"preconditions": object{"uid": service.Metadata.UID}}, nil)
 	if hasStatus(err, http.StatusNotFound) {
-		return nil
+		return true, nil
 	}
-	return err
+	if err != nil {
+		return false, err
+	}
+	err = a.call(ctx, http.MethodGet, path, nil, &service)
+	if hasStatus(err, http.StatusNotFound) {
+		return true, nil
+	}
+	return false, err
 }
 
 func (a *Adapter) podManifest(name, tenant, operation, tokenHash string, lifetime int64) object {

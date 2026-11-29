@@ -256,7 +256,7 @@ func (a *Adapter) finishStop(ctx context.Context, op journal.Operation) (json.Ra
 	if time.Now().Before(provision.CreateExpires) {
 		return nil, nil
 	}
-	if err := a.deleteService(ctx, op.Tenant, op.StopOf, podName(op.Attempt)); err != nil {
+	if gone, err := a.deleteService(ctx, op.Tenant, op.StopOf, podName(op.Attempt)); err != nil || !gone {
 		return nil, err
 	}
 	return a.record(op, "absent")
@@ -300,6 +300,16 @@ func (a *Adapter) observe(ctx context.Context, req wire.Request) (wire.Reply, er
 	switch {
 	case hasStatus(err, http.StatusNotFound):
 		state = "absent"
+		ops, err := a.config.Store.Operations()
+		if err != nil {
+			return wire.Reply{}, err
+		}
+		for _, candidate := range ops {
+			if candidate.Method == "provision" && candidate.Tenant == op.Tenant && candidate.Attempt == op.Attempt && time.Now().Before(candidate.CreateExpires) {
+				state = "unknown"
+				break
+			}
+		}
 	case err != nil:
 		return wire.Reply{}, err
 	default:
@@ -400,7 +410,7 @@ func (a *Adapter) reconcileOperation(ctx context.Context, id string) error {
 		if err != nil || !gone || time.Now().Before(op.CreateExpires) {
 			return err
 		}
-		if err := a.deleteService(ctx, op.Tenant, id, podName(op.Attempt)); err != nil {
+		if gone, err := a.deleteService(ctx, op.Tenant, id, podName(op.Attempt)); err != nil || !gone {
 			return err
 		}
 		return a.config.Store.Update(id, func(o *journal.Operation) error { o.State = "cancelled"; return nil })
