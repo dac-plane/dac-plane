@@ -54,11 +54,11 @@ Work locally in this order, with a verified checkpoint at each boundary.
    qualified surface image by digest and document its configuration. Verify the packaged stack from
    agent creation through review.
 
-## Gaps to track separately
+## Remaining acceptance checks for PR #193
 
 | Gap | When it blocks |
 |---|---|
-| Agent card URL, routable readiness, and 1.0 binding support in the target client | Native orchestrator routing |
+| Routable readiness and 1.0 binding in the native orchestrator | Native orchestrator routing |
 | Per-owner binding and spending account, route-level service restrictions, and reversible suspend | Shared-tenant use of the native provisioner |
 | Public card skills, and optional agent description | Card conformance and discovery |
 | Authenticated follow-up semantics, review actions and artifact representation | A2A work beyond the first message |
@@ -108,9 +108,10 @@ and relays authenticated artifact bytes. It advertises streaming in the card. Th
 builds and publishes an A2A surface image and includes its digest in the release manifest.
 
 An A2A client exercised the compiled surface against the HTTPS API and PostgreSQL, covering
-submission retry, task reads and cancellation. The API integration fixture uses the deterministic
-runtime to exercise an agent question and verify that the retried A2A answer is persisted once.
-Focused surface tests cover review and artifact relay.
+submission retry, task reads and cancellation. The simulator integration test runs one task through
+HTTPS submission and replay, a live SSE question, answer delivery and consumption, artifact admission
+and download, and review completion. It runs under the race detector with the pinned PostgreSQL
+fixture. The card discovery link is tested across creation, revision, and retirement.
 
 The provisioning client is still a standalone crate in the orchestrator checkout. Native wiring
 depends on a shared mapping for agent readiness, per-owner credentials and spending, and suspend.
