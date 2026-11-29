@@ -1,4 +1,4 @@
-// Command dac-a2a-surface serves A2A discovery and task reads through the dac-plane Surface API.
+// Command dac-a2a-surface serves A2A discovery and delegated work through the dac-plane Surface API.
 package main
 
 import (

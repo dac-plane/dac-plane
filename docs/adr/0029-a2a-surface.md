@@ -29,10 +29,10 @@ card description. Define skills from explicit operator metadata or a public agen
 available. The card excludes standing instructions and credentials. Missing and retired agents
 return 404 after tenant authorization.
 
-The discovery checkpoint advertises one skill for reading task status and sets streaming to false.
-Its JSON-RPC endpoint implements `GetTask` for tasks delegated to the card's agent. The endpoint
-returns the same not-found error for an absent task and a task outside that agent's scope. Record
-the results of client interoperability before enabling message routing.
+The card advertises delegated task work and streams status updates. Task RPCs return the same
+not-found error for an absent task and a task outside that agent's scope. The JSON-RPC surface
+provides the A2A binding for its implemented operations. The readiness change in the external
+orchestrator needs an end-to-end check against that orchestrator.
 
 The Surface API validates the caller's OIDC bearer and resolves it to the tenant principal. The
 gateway delegates those checks to the configured Surface API, using a bearer intended for that API.
@@ -57,8 +57,9 @@ Use the dac-plane task UUID as the public task ID and a stable one-task context 
 implementation. Bind reads, retries and follow-ups to tenant, agent and caller visibility. When a
 message identifies an existing context, resolve its existing task first and reject mismatched
 identifiers. For the initial submission, derive its command key from the caller's stable A2A
-message ID and agent scope. Document the configured deadline, budget and brief values needed by
-Surface API submission. Read task events with the Surface API cursor and re-read on reset.
+message ID and agent scope. The deadline is an absolute timestamp supplied in request metadata or
+derived from the time in a UUIDv7 message ID. Surface API replay requires the same deadline and
+body. Read task events with the Surface API cursor and re-read on reset.
 
 Translate questions, approvals and reviews to input requests carrying a typed action reference.
 Resolve a reply against the current attention or review resource with its ETag and explicit action.

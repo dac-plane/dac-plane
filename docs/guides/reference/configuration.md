@@ -1,6 +1,6 @@
 # Configuration reference
 
-Every dac-plane process is configured through environment variables. Secrets never go in a variable's value: a
+dac-plane and its adapters are configured through environment variables. Secrets never go in a variable's value: a
 variable ending in `_FILE` names a file that holds the secret, so it can come from the platform's secret mechanism,
 such as a Compose or Kubernetes secret mounted as a file.
 
@@ -29,6 +29,19 @@ use.
 | `DAC_ARTIFACT_DOWNLOAD_ORIGINS` | no | | Comma-separated HTTPS origins dac-plane may fetch artifact stores' presigned reads from, such as `https://artifact-store:8333`. Without it the Surface API serves artifact records but answers `503 artifact-unavailable` for their content. |
 | `DAC_ARTIFACT_DOWNLOAD_CA_FILE` | no | system roots | PEM bundle of the roots that sign those origins' certificates. When set, it replaces the system roots. Requires `DAC_ARTIFACT_DOWNLOAD_ORIGINS`. |
 | `DAC_DEPLOYMENT` | no | `production` | `production` or `development`. Production refuses an identity configuration that trusts a development issuer. |
+
+## dac-a2a-surface
+
+The [A2A surface](../use/a2a-surface.md) reads these command-line flags.
+
+| Flag | Required | Default | Meaning |
+|---|---|---|---|
+| `-listen` | no | `127.0.0.1:8444` | HTTPS listener address. Choose a reachable bind address when running in a container. |
+| `-public-origin` | yes | | HTTPS origin advertised in agent cards and artifact links. |
+| `-surface-origin` | yes | | HTTPS origin of the public Surface API. The surface sends the caller's bearer to this origin. |
+| `-surface-ca-file` | no | system roots | PEM bundle of additional roots for the Surface API certificate. |
+| `-tls-cert-file` | yes | | PEM certificate chain for the A2A listener. |
+| `-tls-key-file` | yes | | PEM private key for the listener certificate. |
 
 ## Every adapter
 

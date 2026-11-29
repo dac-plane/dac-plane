@@ -56,8 +56,14 @@ func (h *handler) rpc(w http.ResponseWriter, r *http.Request) {
 	switch call.Method {
 	case "GetTask":
 		h.getTask(w, r, e, call)
-	case "SendMessage", "SendStreamingMessage", "ListTasks", "CancelTask", "SubscribeToTask":
-		writeRPCError(w, call.ID, -32004, "Unsupported operation")
+	case "SendMessage", "SendStreamingMessage":
+		h.sendMessage(w, r, e, call)
+	case "SubscribeToTask":
+		h.subscribe(w, r, e, call)
+	case "CancelTask":
+		h.cancelTask(w, r, e, call)
+	case "ListTasks":
+		h.listTasks(w, r, e, call)
 	default:
 		writeRPCError(w, call.ID, -32601, "Method not found")
 	}
@@ -91,6 +97,7 @@ type taskRecord struct {
 	Tenant    string    `json:"tenant_id"`
 	State     string    `json:"state"`
 	UpdatedAt time.Time `json:"updated_at"`
+	Version   uint64    `json:"version"`
 	Agent     *struct {
 		ID string `json:"agent_id"`
 	} `json:"agent"`
@@ -110,37 +117,23 @@ func (h *handler) getTask(w http.ResponseWriter, r *http.Request, e endpoint, ca
 		writeRPCError(w, call.ID, -32001, "Task not found")
 		return
 	}
-	var view struct {
-		Task taskRecord `json:"task"`
+	view, _, status := h.readTask(r.Context(), e, args.ID)
+	if status != http.StatusOK {
+		writeTaskError(w, call.ID, status)
+		return
 	}
-	status := h.readSurface(r.Context(), e, "/tasks/"+args.ID, &view)
+	writeJSON(w, rpcResponse{Version: "2.0", ID: call.ID, Result: h.interactiveTask(r.Context(), e, view)})
+}
+
+func writeTaskError(w http.ResponseWriter, id json.RawMessage, status int) {
 	switch status {
 	case http.StatusNotFound, http.StatusForbidden:
-		writeRPCError(w, call.ID, -32001, "Task not found")
-		return
+		writeRPCError(w, id, -32001, "Task not found")
 	case http.StatusUnauthorized:
 		httpFailure(w, status)
-		return
-	case http.StatusOK:
-		// The path identifies an agent endpoint. A caller authorized to read
-		// several agents' work can still only read this agent's tasks here.
-		if view.Task.ID != args.ID || view.Task.Tenant != e.tenant || view.Task.Agent == nil || view.Task.Agent.ID != e.agent {
-			writeRPCError(w, call.ID, -32001, "Task not found")
-			return
-		}
 	default:
-		writeRPCError(w, call.ID, -32603, "Internal error")
-		return
+		writeRPCError(w, id, -32603, "Surface API request failed")
 	}
-	state := taskState(view.Task.State)
-	if state == "" || view.Task.UpdatedAt.IsZero() {
-		writeRPCError(w, call.ID, -32603, "Internal error")
-		return
-	}
-	writeJSON(w, rpcResponse{Version: "2.0", ID: call.ID, Result: map[string]any{
-		"id": view.Task.ID, "contextId": view.Task.ID,
-		"status": map[string]any{"state": state, "timestamp": view.Task.UpdatedAt.UTC()},
-	}})
 }
 
 func taskState(state string) string {

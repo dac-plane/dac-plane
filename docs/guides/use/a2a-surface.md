@@ -1,9 +1,9 @@
-# Discover agents over A2A
+# Delegate work over A2A
 
-The development A2A surface runs as a separate process and reads dac-plane through the public Surface API.
-It serves an authenticated A2A 1.0 agent card and answers JSON-RPC `GetTask` for work already delegated to
-that agent. The card advertises task status reads with streaming disabled. Message handling and streaming
-are tracked in [#187](https://github.com/dac-plane/dac-plane/issues/187).
+The development A2A surface runs as a separate process and calls dac-plane through the public Surface API.
+It serves authenticated A2A 1.0 agent cards and handles task submission, status reads, cancellation,
+and streaming updates for work delegated to an agent. Follow [#187](https://github.com/dac-plane/dac-plane/issues/187)
+for qualification with external orchestrators and the Kubernetes environment provider.
 
 ## Run the surface
 
@@ -49,3 +49,28 @@ jq -n --arg id "$task" '{jsonrpc:"2.0",id:1,method:"GetTask",params:{id:$id}}' |
 
 The caller's Surface API permissions still govern the read. The RPC reports a task not found if the identifier
 belongs to a different agent. Its result contains the task and context identifiers and current status.
+
+## Start and resume work
+
+Send a `ROLE_USER` message with text parts and a stable `messageId` to `SendMessage` or `SendStreamingMessage`.
+Keep the message and its `metadata.dacPlaneDeadline` identical across retries. The deadline is an absolute
+RFC 3339 timestamp. A UUIDv7 message ID can omit it and uses an hour from the identifier's timestamp.
+An initial task reserves 100 tokens against a 1,000-token ceiling. The agent profile supplies its providers.
+
+Set `configuration.returnImmediately` on `SendMessage` to receive a task as soon as dac-plane admits it.
+The blocking form waits up to 20 seconds for an input request or final state. If that wait expires, retry
+with the same message or call `SubscribeToTask` with the returned task ID when you have it. Streaming
+returns the current task, then status and artifact updates. A caller can resume with the SSE event ID.
+Streams end at an input request, a final state, or the connection's two-minute limit.
+
+An input request carries a structured action and the versions it references. Send one data part with the
+same task and context IDs and a new stable message ID:
+
+| Action | Data fields |
+|---|---|
+| `answer` | `attentionId`, `attentionVersion`, `answers` mapping each prompt ID to a one-element text array |
+| `review` | `revisionId`, `taskVersion`, `decision` set to `accept` or `reject` |
+| `approval` | `attentionId`, `attentionVersion`, `decision` set to `deny`. Review and approve actions through the Surface API. |
+
+Artifact parts point to authenticated HTTPS downloads on the A2A surface. Use the Surface API bearer for
+that download. The Surface API serves the bytes through its configured artifact store.

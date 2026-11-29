@@ -101,5 +101,19 @@ live card, selected its JSON-RPC interface, and read the task through the compil
 probe used local `protoc` for code generation after the vendored compiler downloads timed out.
 `GOTOOLCHAIN=local go test -count=1 ./...` and `GOTOOLCHAIN=local just docs-check` passed.
 
-The next work checkpoint is a replay-safe `SendMessage` flow, followed by streaming and interaction
-with questions and result review. Keep deployment and orchestrator readiness gated on that flow.
+## A2A work checkpoint
+
+The surface now delegates messages, streams task state, submits question answers and result reviews,
+and relays authenticated artifact bytes. It advertises streaming in the card. The release workflow
+builds and publishes an A2A surface image and includes its digest in the release manifest.
+
+An A2A client exercised the compiled surface against the HTTPS API and PostgreSQL, covering
+submission retry, task reads and cancellation. The API integration fixture uses the deterministic
+runtime to exercise an agent question and verify that the retried A2A answer is persisted once.
+Focused surface tests cover review and artifact relay.
+
+The provisioning client is still a standalone crate in the orchestrator checkout. Native wiring
+depends on a shared mapping for agent readiness, per-owner credentials and spending, and suspend.
+The Kubernetes environment adapter remains open. A2A clients currently use dac-plane's structured
+interaction data for replies. Approval grants, message history, and exact task-list totals remain
+outside the verified flow. The release pipeline still needs to produce the signed image digest.

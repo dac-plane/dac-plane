@@ -2,6 +2,7 @@
 package a2asurface
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -42,6 +43,7 @@ func New(publicOrigin, surfaceOrigin string, transport http.RoundTripper) (http.
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET "+agentRoute+"/.well-known/agent-card.json", h.card)
 	mux.HandleFunc("POST "+agentRoute+"/rpc", h.rpc)
+	mux.HandleFunc("GET "+agentRoute+"/tasks/{task}/artifacts/{artifact}", h.artifact)
 	return mux, nil
 }
 
@@ -112,30 +114,49 @@ func validID(value string) bool {
 }
 
 func (h *handler) readSurface(ctx context.Context, e endpoint, resource string, into any) int {
+	status, _ := h.callSurface(ctx, e, http.MethodGet, resource, nil, "", "", into)
+	return status
+}
+
+func (h *handler) callSurface(ctx context.Context, e endpoint, method, resource string, payload any, key, etag string, into any) (int, string) {
 	upstream := h.surface
-	upstream.Path = "/v1/tenants/" + e.tenant + resource
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, upstream.String(), nil)
+	upstream.Path, upstream.RawQuery, _ = strings.Cut("/v1/tenants/"+e.tenant+resource, "?")
+	var encoded []byte
+	if payload != nil {
+		var err error
+		encoded, err = json.Marshal(payload)
+		if err != nil {
+			return http.StatusBadGateway, ""
+		}
+	}
+	req, err := http.NewRequestWithContext(ctx, method, upstream.String(), bytes.NewReader(encoded))
 	if err != nil {
-		return http.StatusBadGateway
+		return http.StatusBadGateway, ""
 	}
 	req.Header.Set("Authorization", e.authorization)
 	req.Header.Set("Accept", "application/json")
-	res, err := h.client.Do(req)
-	if err != nil {
-		return http.StatusBadGateway
-	}
-	defer res.Body.Close()
-	switch res.StatusCode {
-	case http.StatusUnauthorized, http.StatusForbidden, http.StatusNotFound:
-		return res.StatusCode
-	case http.StatusOK:
-		const limit = 4 << 20
-		body, err := io.ReadAll(io.LimitReader(res.Body, limit+1))
-		if err == nil && len(body) <= limit && json.Unmarshal(body, into) == nil {
-			return http.StatusOK
+	if payload != nil {
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Idempotency-Key", key)
+		if etag != "" {
+			req.Header.Set("If-Match", etag)
 		}
 	}
-	return http.StatusBadGateway
+	res, err := h.client.Do(req)
+	if err != nil {
+		return http.StatusBadGateway, ""
+	}
+	defer res.Body.Close()
+	if res.StatusCode == http.StatusOK || res.StatusCode == http.StatusCreated || res.StatusCode == http.StatusAccepted {
+		const limit = 4 << 20
+		body, err := io.ReadAll(io.LimitReader(res.Body, limit+1))
+		if err != nil || len(body) > limit || json.Unmarshal(body, into) != nil {
+			return http.StatusBadGateway, ""
+		}
+	} else if res.StatusCode < 400 || res.StatusCode >= 500 {
+		return http.StatusBadGateway, ""
+	}
+	return res.StatusCode, res.Header.Get("ETag")
 }
 
 func (h *handler) card(w http.ResponseWriter, r *http.Request) {
@@ -163,13 +184,13 @@ func (h *handler) card(w http.ResponseWriter, r *http.Request) {
 		"description":         agent.Role,
 		"version":             strconv.FormatUint(uint64(agent.Revision), 10),
 		"supportedInterfaces": []binding{{URL: rpc.String(), ProtocolBinding: "JSONRPC", ProtocolVersion: version}},
-		"capabilities":        map[string]bool{"streaming": false},
-		"defaultInputModes":   []string{"application/json"},
+		"capabilities":        map[string]bool{"streaming": true},
+		"defaultInputModes":   []string{"text/plain", "application/json"},
 		"defaultOutputModes":  []string{"application/json"},
 		"skills": []skill{{
-			ID: "task-status", Name: "Read task status",
-			Description: "Read the current status of work delegated to this agent.",
-			Tags:        []string{"task-status"},
+			ID: "delegated-work", Name: "Delegate work",
+			Description: "Submit a task and follow its status.",
+			Tags:        []string{"task"},
 		}},
 		"securitySchemes": map[string]any{"surfaceBearer": map[string]any{
 			"httpAuthSecurityScheme": map[string]string{"scheme": "Bearer", "bearerFormat": "JWT"},

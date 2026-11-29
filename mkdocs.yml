@@ -37,7 +37,7 @@ nav:
   - Operate: operate/index.md
   - Use the Surface API: use/surface-api.md
   - Delegate work to agents: use/agents.md
-  - Discover agents over A2A: use/a2a-surface.md
+  - Delegate work over A2A: use/a2a-surface.md
   - Connect external applications: use/connectors.md
   - Write an adapter: extend/adapters.md
   - Reference:

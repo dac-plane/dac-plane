@@ -95,7 +95,7 @@ func TestAuthenticatedAgentCardTracksCurrentRevision(t *testing.T) {
 		}
 		if res.Code != http.StatusOK || json.Unmarshal(res.Body.Bytes(), &card) != nil ||
 			card.Name != tc.name || card.Description != "Review changes" || card.Version != tc.version ||
-			card.Capabilities.Streaming || len(card.SupportedInterfaces) != 1 {
+			!card.Capabilities.Streaming || len(card.SupportedInterfaces) != 1 {
 			t.Fatalf("card = %d %s", res.Code, res.Body)
 		}
 		binding := card.SupportedInterfaces[0]
@@ -150,7 +150,7 @@ func TestGetTaskHonorsTenantAndAgentScope(t *testing.T) {
 		{"unsupported version", "0.3", taskCall(taskID), -32009},
 		{"missing version", "", taskCall(taskID), -32009},
 		{"malformed JSON", "1.0", "{", -32700},
-		{"unsupported method", "1.0", `{"jsonrpc":"2.0","id":1,"method":"SendMessage"}`, -32004},
+		{"unsupported method", "1.0", `{"jsonrpc":"2.0","id":1,"method":"GetExtendedAgentCard"}`, -32601},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			res := request(h, "POST", path+"/rpc", "owner", tc.version, tc.body)
