@@ -74,7 +74,7 @@ same task and context IDs and a new stable message ID:
 |---|---|
 | `answer` | `attentionId`, `attentionVersion`, `answers` mapping each prompt ID to a one-element text array |
 | `review` | `revisionId`, `taskVersion`, `decision` set to `accept` or `reject` |
-| `approval` | `attentionId`, `attentionVersion`, `decision` set to `deny`. Review and approve actions through the Surface API. |
+| `approval` | `attentionId`, `attentionVersion`, `decision` set to `deny` or `approve_once`. For `approve_once`, echo the `inputDigest` of the connector proposal shown in the status message. Other action approvals use the Surface API. |
 
 Artifact parts point to authenticated HTTPS downloads on the A2A surface. Use the Surface API bearer for
 that download. The Surface API serves the bytes through its configured artifact store.

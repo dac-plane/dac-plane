@@ -139,3 +139,55 @@ func TestWorkLifecycleUsesSurfaceAPI(t *testing.T) {
 		t.Fatalf("artifact response %d %s", artifact.Code, artifact.Body)
 	}
 }
+
+func TestConnectorApprovalRequiresTheVisibleProposal(t *testing.T) {
+	const api = "/v1/tenants/" + tenantID
+	const digest = "sha256:proposal-digest"
+	h := newTestSurface(t, func(w http.ResponseWriter, r *http.Request) {
+		attention := map[string]any{"attention_id": otherID, "task_id": taskID, "kind": "action_approval", "action_digest": digest, "version": 2}
+		switch r.Method + " " + r.URL.Path {
+		case "GET " + api + "/agents/" + agentID:
+			upstreamAgent(w, "Reviewer", "active", 1)
+		case "GET " + api + "/tasks/" + taskID:
+			writeJSON(w, map[string]any{"task": map[string]any{"task_id": taskID, "tenant_id": tenantID, "agent": map[string]string{"agent_id": agentID},
+				"state": "waiting_input", "updated_at": time.Now(), "version": 2}, "open_attention": []any{attention}})
+		case "GET " + api + "/attention/" + otherID:
+			writeJSON(w, attention)
+		case "GET " + api + "/attention/" + otherID + "/connector-call":
+			if r.Header.Get("Authorization") != "Bearer owner" {
+				http.NotFound(w, r)
+				return
+			}
+			writeJSON(w, map[string]any{"attention_id": otherID, "attention_version": 2, "connection_id": otherID, "tool": "update_ticket", "input": map[string]string{"title": "Verified"}, "input_digest": digest})
+		case "POST " + api + "/attention/" + otherID + "/decisions":
+			var got map[string]string
+			if json.NewDecoder(r.Body).Decode(&got) != nil || len(got) != 1 || got["kind"] != "approve_once" || r.Header.Get("If-Match") != `"2"` || r.Header.Get("Authorization") != "Bearer owner" {
+				t.Errorf("invalid command: %+v", got)
+			}
+			w.WriteHeader(http.StatusCreated)
+			writeJSON(w, struct{}{})
+		default:
+			http.NotFound(w, r)
+		}
+	})
+	get := fmt.Sprintf(`{"jsonrpc":"2.0","id":1,"method":"GetTask","params":{"id":%q}}`, taskID)
+	if owner := request(h, "POST", path+"/rpc", "owner", "1.0", get).Body.String(); !strings.Contains(owner, "update_ticket") || !strings.Contains(owner, "approve_once") {
+		t.Fatalf("owner proposal = %s", owner)
+	}
+	if reader := request(h, "POST", path+"/rpc", "reader", "1.0", get).Body.String(); strings.Contains(reader, "update_ticket") || strings.Contains(reader, "approve_once") {
+		t.Fatalf("reader received owner-only proposal = %s", reader)
+	}
+	approve := func(bearer, inputDigest string) string {
+		body := fmt.Sprintf(`{"jsonrpc":"2.0","id":1,"method":"SendMessage","params":{"message":{"messageId":"approval","taskId":%q,"role":"ROLE_USER","parts":[{"data":{"action":"approval","decision":"approve_once","attentionId":%q,"attentionVersion":2,"inputDigest":%q}}]},"configuration":{"returnImmediately":true}}}`, taskID, otherID, inputDigest)
+		return request(h, "POST", path+"/rpc", bearer, "1.0", body).Body.String()
+	}
+	if got := approve("reader", digest); !strings.Contains(got, `"code":-32602`) {
+		t.Fatalf("reader approval = %s", got)
+	}
+	if got := approve("owner", "sha256:changed"); !strings.Contains(got, `"code":-32602`) {
+		t.Fatalf("changed proposal approval = %s", got)
+	}
+	if got := approve("owner", digest); !strings.Contains(got, `"result"`) || strings.Contains(got, `"error"`) {
+		t.Fatalf("owner approval = %s", got)
+	}
+}

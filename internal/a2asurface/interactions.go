@@ -14,10 +14,27 @@ import (
 )
 
 type attentionRecord struct {
-	ID      string `json:"attention_id"`
-	Task    string `json:"task_id"`
-	Kind    string `json:"kind"`
-	Version uint64 `json:"version"`
+	ID           string `json:"attention_id"`
+	Task         string `json:"task_id"`
+	Kind         string `json:"kind"`
+	ActionDigest string `json:"action_digest"`
+	Version      uint64 `json:"version"`
+}
+
+type connectorProposal struct {
+	Attention        string          `json:"attention_id"`
+	AttentionVersion uint64          `json:"attention_version"`
+	Connection       string          `json:"connection_id"`
+	Tool             string          `json:"tool"`
+	Input            json.RawMessage `json:"input"`
+	InputDigest      string          `json:"input_digest"`
+}
+
+func (h *handler) proposal(ctx context.Context, e endpoint, a attentionRecord) (connectorProposal, bool) {
+	var p connectorProposal
+	status := h.readSurface(ctx, e, "/attention/"+a.ID+"/connector-call", &p)
+	return p, status == http.StatusOK && p.Attention == a.ID && p.AttentionVersion == a.Version &&
+		p.InputDigest != "" && p.InputDigest == a.ActionDigest && p.Tool != "" && validID(p.Connection) && len(p.Input) > 0
 }
 
 func (h *handler) interactiveTask(ctx context.Context, e endpoint, v taskView) a2aTask {
@@ -47,7 +64,14 @@ func (h *handler) interactiveTask(ctx context.Context, e endpoint, v taskView) a
 		case "action_approval":
 			data["action"] = "approval"
 			data["choices"] = []string{"deny"}
-			result.Status["message"] = actionMessage(v.Task.ID, a.ID, "Review this approval in the Surface API before deciding.", data)
+			text := "Review this approval in the Surface API before deciding."
+			if proposal, ok := h.proposal(ctx, e, a); ok {
+				data["proposal"] = map[string]any{"connectionId": proposal.Connection, "tool": proposal.Tool, "input": proposal.Input}
+				data["inputDigest"] = proposal.InputDigest
+				data["choices"] = []string{"approve_once", "deny"}
+				text = "Review the proposed connector action."
+			}
+			result.Status["message"] = actionMessage(v.Task.ID, a.ID, text, data)
 		default:
 			continue
 		}
@@ -72,6 +96,7 @@ func (h *handler) continueTask(w http.ResponseWriter, r *http.Request, e endpoin
 		AttentionVersion uint64              `json:"attentionVersion"`
 		Answers          map[string][]string `json:"answers"`
 		Decision         string              `json:"decision"`
+		InputDigest      string              `json:"inputDigest"`
 		RevisionID       string              `json:"revisionId"`
 		TaskVersion      uint64              `json:"taskVersion"`
 	}
@@ -106,6 +131,10 @@ func (h *handler) continueTask(w http.ResponseWriter, r *http.Request, e endpoin
 			payload = map[string]any{"kind": "answer", "answer": action.Answers, "answer_digest": digest}
 		case action.Action == "approval" && attention.Kind == "action_approval" && action.Decision == "deny":
 			payload = map[string]any{"kind": action.Decision}
+		case action.Action == "approval" && attention.Kind == "action_approval" && action.Decision == "approve_once":
+			if proposal, ok := h.proposal(r.Context(), e, attention); ok && action.InputDigest == proposal.InputDigest {
+				payload = map[string]any{"kind": action.Decision}
+			}
 		}
 		resource = "/attention/" + action.AttentionID + "/decisions"
 		etag = versionTag(action.AttentionVersion)
