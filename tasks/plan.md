@@ -69,9 +69,8 @@ Kubernetes adapter each have an independent end-to-end gate.
 
 ## First checkpoint evidence
 
-The candidate Rust crate is `orchestrator/crates/provisioner-dac-plane` on the local
-`feat/dac-plane-provisioning` branch of the orchestrator checkout. The transport uses the existing
-workspace dependencies. The callable surface is create, read, revise, read revision and retire.
+The [Rust provisioning crate](../examples/another-agentic-system/README.md) ships in PR #193.
+It implements create, read, revise, read revision and retire, and reads the card discovery link.
 
 The focused acceptance test passed against dac-plane's actual HTTPS handlers with OIDC verification,
 two service principals, two tenants, and disposable PostgreSQL. It proved stable creation on retry,
@@ -113,8 +112,9 @@ HTTPS submission and replay, a live SSE question, answer delivery and consumptio
 and download, and review completion. It runs under the race detector with the pinned PostgreSQL
 fixture. The card discovery link is tested across creation, revision, and retirement.
 
-The provisioning client is still a standalone crate in the orchestrator checkout. Native wiring
-depends on a shared mapping for agent readiness, per-owner credentials and spending, and suspend.
-The Kubernetes environment adapter remains open. A2A clients currently use dac-plane's structured
-interaction data for replies. Approval grants, message history, and exact task-list totals remain
-outside the verified flow. The release pipeline still needs to produce the signed image digest.
+The standalone provisioning client does not implement the native `AgentProvisioner` interface.
+Native wiring depends on a shared mapping for agent readiness, per-owner credentials and spending,
+and suspend. The Kubernetes environment adapter remains open. A2A clients use dac-plane's structured
+interaction data for replies. An owner can approve a visible connector proposal once by echoing its
+digest. General action approval grants, message history, and exact task-list totals remain outside
+the verified flow. The release pipeline still needs to produce the signed image digest.
