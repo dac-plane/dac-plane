@@ -39,8 +39,9 @@ Work locally in this order, with a verified checkpoint at each boundary.
 2. **Prove the A2A boundary.** Resolve the card's skills and discovery configuration, owner/account
    policy and the orchestrator's actual 1.0 client support. Implement a separately runnable adapter
    to the Surface API under the proposed [ADR-0029](../docs/adr/0029-a2a-surface.md). First serve an
-   authenticated card for an active record, then prove the orchestrator can discover and route to it.
-   Verify wrong-tenant, unknown and retired agents, and the absence of private fields.
+   authenticated card for an active record and route `GetTask` to the public Surface API. Verify
+   card revision changes, wrong-tenant refusal, missing and retired records, wrong-agent task reads,
+   version negotiation, and the absence of private fields. Enable message routing when step 3 lands.
 3. **Run one work lifecycle over A2A.** Translate submit, read, list, subscribe and cancel. Prove
    idempotent message submission, stable task/context correlation, status transitions, event
    replay/reset and confirmed cancellation. Add one question and then one reviewed artifact.
@@ -81,3 +82,24 @@ registrations. Running the acceptance test on the complete simulator deployment 
 `GOTOOLCHAIN=local just test-contracts` and `GOTOOLCHAIN=local just docs-check` passed. The Rust
 test and Clippy passed in an isolated crate using the workspace's pinned direct dependency
 versions. The complete orchestrator workspace build still needs to fetch its pinned Adam source.
+
+## A2A discovery checkpoint
+
+`cmd/dac-a2a-surface` serves an authenticated agent card and the JSON-RPC `GetTask` status read.
+The process depends on the public HTTPS Surface API and publishes its configured HTTPS origin in
+the card. The card advertises task status reads and sets streaming to false. See the
+[A2A guide](../docs/guides/use/a2a-surface.md).
+
+The compiled process passed a live check with dac-plane's HTTPS handlers, OIDC and disposable
+PostgreSQL. The check exercised real agent creation, card reads and revision changes, `GetTask`
+against a real submitted task, cross-tenant and same-tenant non-owner refusals, and retirement.
+The focused Go race tests also checked a wrong-agent task ID and refusal to forward a bearer
+through an upstream redirect.
+
+An isolated client using the orchestrator's `a2a-lf` 0.3.1 and `a2a-client-lf` 0.2.5 decoded the
+live card, selected its JSON-RPC interface, and read the task through the compiled process. The
+probe used local `protoc` for code generation after the vendored compiler downloads timed out.
+`GOTOOLCHAIN=local go test -count=1 ./...` and `GOTOOLCHAIN=local just docs-check` passed.
+
+The next work checkpoint is a replay-safe `SendMessage` flow, followed by streaming and interaction
+with questions and result review. Keep deployment and orchestrator readiness gated on that flow.

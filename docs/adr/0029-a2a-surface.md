@@ -29,6 +29,11 @@ card description. Define skills from explicit operator metadata or a public agen
 available. The card excludes standing instructions and credentials. Missing and retired agents
 return 404 after tenant authorization.
 
+The discovery checkpoint advertises one skill for reading task status and sets streaming to false.
+Its JSON-RPC endpoint implements `GetTask` for tasks delegated to the card's agent. The endpoint
+returns the same not-found error for an absent task and a task outside that agent's scope. Record
+the results of client interoperability before enabling message routing.
+
 The Surface API validates the caller's OIDC bearer and resolves it to the tenant principal. The
 gateway delegates those checks to the configured Surface API, using a bearer intended for that API.
 It forwards the bearer only to its configured upstream HTTPS origin and rejects upstream redirects.
