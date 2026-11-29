@@ -1,11 +1,13 @@
 # Why dac-plane
 
-dac-plane is for a company that wants to offer agents to its own users, under its own name: in Slack, a web app, an IDE,
-a ticket system or an application of its own. You build the surface and choose the providers. dac-plane runs behind
-them and owns the work, from submission to review, so your users see your product and never dac-plane. You do not have to build the machinery that runs and governs the work: the task lifecycle, approvals, budgets, results, review and audit.
+dac-plane is for companies that want users to delegate work to agents inside their own product. A task can outlast the
+request that started it, pause for a decision, or produce a result someone needs to review. The product still needs to know
+who asked for the work, what the agent was allowed to do, and what happened. You build the interface and choose the providers.
+dac-plane manages the task and keeps a record of its attempts, approvals, budget, results and audit trail.
 
-For example, a support-software company could ship an in-app agent that takes a customer's request, asks for approval
-before it acts, and returns a result the customer reviews, with each customer's agents, budgets and results kept apart.
+For example, a support platform could let its users delegate a bug investigation. An agent inspects a repository in a
+sandbox, asks for approval before posting a GitHub comment, and returns its findings for review. The support platform
+controls how users see the investigation. dac-plane records the approval and the result with the task.
 
 ## What makes it different
 
@@ -16,6 +18,12 @@ before it acts, and returns a result the customer reviews, with each customer's 
 * **It owns the work.** Tasks, attempts, approvals, budgets, artifacts, audit, results and reviews live in
   dac-plane. Runtimes and environments report what they did and never own it, so you can change one without losing the
   history. See [Concepts](concepts.md).
+* **Scoped external access.** A connection grant names the tools an agent or task can call and when approval is required.
+  dac-plane checks each connector call, while the connector adapter holds the external credential. See
+  [Connect external applications](use/connectors.md).
+* **Progress and cancellation.** A surface can resume reading task events after reconnecting. When a user cancels active
+  work, dac-plane asks the runtime and environment to stop and tracks their confirmations. See
+  [How a task moves](concepts.md#how-a-task-moves).
 * **Open and self-hosted.** Apache-2.0, deployed and operated by you, with no hosted service and no separate license for
   embedding it in your product.
 

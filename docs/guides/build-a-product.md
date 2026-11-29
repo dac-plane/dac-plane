@@ -22,10 +22,10 @@ observed. That is what lets you change a surface or a provider later without cha
 
 ## What your users see
 
-Your users see only your surface. Which parts of the work it shows is your decision. Everything it can show is
-available through the Surface API: the agents, each task and its status, the questions an agent is waiting on, the
-results to review and the events as work proceeds. A surface that is a chat bot might show a question as a message with
-buttons, and a result as a file to download and a review prompt. Nothing in dac-plane requires a screen.
+Your users see only your surface. Through the Surface API, it can list the agents, the tasks the caller may read,
+and the runtime and environment providers the caller may select. It can also show task status, open questions,
+results to review, and events as work proceeds. A chat bot might show a question as a message with buttons and a
+result as a file to download with a review prompt.
 
 ## Decisions, in order
 
@@ -36,8 +36,9 @@ buttons, and a result as a file to download and a review prompt. Nothing in dac-
 2. **Decide how your users sign in.** Configure the issuers you trust in the
    [identity configuration file](reference/configuration.md#identity-configuration-file) and bind each user, and each
    service your surface runs as, to a principal with [`provision`](reference/cli.md#provision). A principal reads and
-   acts on the tasks it submitted. If your surface acts as one service principal for all its users, that service owns
-   every task. Acting for the person who asked is [planned (#152)](https://github.com/dac-plane/dac-plane/issues/152).
+   acts on the tasks it submitted. A task delegated to an agent also records that agent and its revision. If your
+   surface acts as one service principal for all its users, that service owns every task. Acting for the person who
+   asked is [planned (#152)](https://github.com/dac-plane/dac-plane/issues/152).
 3. **Choose the runtime and the environment for your agents.** Register each provider for the tenant and bind its
    adapter. Each agent names a default runtime and environment, and a task can name different ones. You can use more
    than one runtime or environment in a tenant.
@@ -49,9 +50,7 @@ buttons, and a result as a file to download and a review prompt. Nothing in dac-
    before real providers are connected.
 6. **Operate it.** [Operate a deployment](operate/index.md) covers inspection, backup, upgrade and credential rotation.
 
-## What is not built yet
-
-These are open issues. The product you build today cannot rely on them.
+## Planned capabilities
 
 | Planned | Issue |
 |---|---|
@@ -60,8 +59,7 @@ These are open issues. The product you build today cannot rely on them.
 | Reusable skills for an agent | [#149](https://github.com/dac-plane/dac-plane/issues/149) |
 | Memory that lasts across an agent's tasks | [#150](https://github.com/dac-plane/dac-plane/issues/150) |
 | Routines that start work on a schedule or an event | [#151](https://github.com/dac-plane/dac-plane/issues/151) |
-| A tenant-scoped list of the providers a surface may name | [#156](https://github.com/dac-plane/dac-plane/issues/156) |
-| A list of the tasks a principal can read | [#155](https://github.com/dac-plane/dac-plane/issues/155) |
+| An A2A surface for external orchestrators | [#187](https://github.com/dac-plane/dac-plane/issues/187) |
 | A reference application that shows a surface working against a deployed dac-plane | [#97](https://github.com/dac-plane/dac-plane/issues/97) |
 
 dac-plane ships no first-party surface. You build yours against the [Surface API](use/surface-api.md).

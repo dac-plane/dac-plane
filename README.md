@@ -1,12 +1,12 @@
 # dac-plane
 
-The open source platform for building agent products. Give your users agents that do real work, on the surfaces, agent runtimes and environments you choose.
+dac-plane is an open-source, self-hosted backend for running and governing AI agent tasks inside your product. Use it when work can outlast a request, wait for human approval, or take actions in external systems under your rules.
 
-You deploy and operate it yourself; dac-plane is not a hosted service. It has no user interface of its own: you build the surface, and dac-plane owns the work, from submission to review. See [why dac-plane](docs/guides/why-dac-plane.md).
+You build the interface your users work in and choose the runtimes and environments. dac-plane tracks each task and attempt, checks permissions for governed actions, records decisions and results, and lets users cancel work or request changes. See [why dac-plane](docs/guides/why-dac-plane.md).
 
 ![dac-plane sits between the surfaces where people ask for work and the providers that do it. Surfaces such as web, chat, Slack, IDEs, tickets, schedules, the API and apps call it through the Surface API. Agent runtimes, environments, enforcement gateways and artifact stores connect to it through adapters. An OIDC identity provider issues the tokens.](docs/guides/assets/overview.png)
 
-> It currently runs Codex in E2B sandboxes with S3-compatible artifact storage, and other providers can connect through the [adapter kit](adapterkit/README.md). It is ready for self-hosted pilots. See the [known limits](docs/releases/v0.1.0.md#known-limits) before you rely on it.
+> The [self-hosted pilot](docs/architecture/pilot-96.md) ran Codex in E2B sandboxes with S3-compatible artifact storage. See the [deployment guide](docs/guides/deploy/index.md) for that setup and [Build an agent product](docs/guides/build-a-product.md) for current and planned capabilities.
 
 ## Documentation
 
