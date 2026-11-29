@@ -6,7 +6,7 @@ toolchain go1.27.4
 
 require (
 	github.com/dac-plane/dac-plane/adapterkit v0.6.0 // x-release-please-version
-	go.etcd.io/bbolt v1.5.0
+	go.etcd.io/bbolt v1.5.0 // indirect
 )
 
 require (

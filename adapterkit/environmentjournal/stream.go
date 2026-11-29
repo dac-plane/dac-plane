@@ -1,16 +1,16 @@
-package e2badapter
+package journal
 
 import (
 	"context"
 	"io"
 	"time"
 
+	"github.com/dac-plane/dac-plane/adapterkit"
 	"github.com/dac-plane/dac-plane/adapterkit/wire"
-	"github.com/dac-plane/dac-plane/adapters/e2b/journal"
 )
 
 type observationStream struct {
-	store     *journal.Store
+	store     *Store
 	operation string
 	after     uint64
 	connected bool
@@ -45,3 +45,8 @@ func (s *observationStream) Next(ctx context.Context) (wire.StreamFrame, error) 
 }
 
 func (s *observationStream) Close() error { s.closed = true; return nil }
+
+// Subscribe returns the durable observations for one operation.
+func (s *Store) Subscribe(cursor wire.Cursor) adapterkit.Stream {
+	return &observationStream{store: s, operation: cursor.Operation, after: cursor.After, connected: true}
+}

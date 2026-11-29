@@ -224,7 +224,7 @@ func (a *Adapter) Cancel(ctx context.Context, cancel wire.Cancel) error {
 }
 
 func (a *Adapter) Subscribe(_ context.Context, cursor wire.Cursor) (adapterkit.Stream, error) {
-	return &observationStream{store: a.cfg.Journal, operation: cursor.Operation, after: cursor.After, connected: true}, nil
+	return a.cfg.Journal.Subscribe(cursor), nil
 }
 
 func (a *Adapter) provision(ctx context.Context, req wire.Request) (wire.Reply, error) {
