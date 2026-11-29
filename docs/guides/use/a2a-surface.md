@@ -26,6 +26,10 @@ the process uses for Surface API calls. Supply `-surface-ca-file` if dac-plane u
 The surface forwards each caller's Surface API bearer to that configured origin. A principal may discover
 agents in its bound tenant. Retiring an agent removes its card from discovery.
 
+Set `DAC_A2A_PUBLIC_ORIGIN` on dac-plane to the same value as `-public-origin` to discover the card
+from an active agent response. The `Link` header uses the relation
+`https://dac-plane.dev/relations/a2a-agent-card`.
+
 ## Read a card and task
 
 Reuse the `token`, `tenant`, and `agent` variables from [Getting started](../getting-started.md) and

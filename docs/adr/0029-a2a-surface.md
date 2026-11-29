@@ -29,6 +29,10 @@ card description. Define skills from explicit operator metadata or a public agen
 available. The card excludes standing instructions and credentials. Missing and retired agents
 return 404 after tenant authorization.
 
+A deployment can advertise the A2A origin on dac-plane. Active agent record responses then include
+an HTTP `Link` with the `https://dac-plane.dev/relations/a2a-agent-card` relation. The record's JSON
+and revision semantics stay the same.
+
 The card advertises delegated task work and streams status updates. Task RPCs return the same
 not-found error for an absent task and a task outside that agent's scope. The JSON-RPC surface
 provides the A2A binding for its implemented operations. The readiness change in the external

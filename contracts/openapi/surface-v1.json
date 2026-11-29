@@ -1090,6 +1090,9 @@
               }
             },
             "headers": {
+              "Link": {
+                "$ref": "#/components/headers/AgentCardLink"
+              },
               "ETag": {
                 "$ref": "#/components/headers/ETag"
               },
@@ -1178,6 +1181,9 @@
               }
             },
             "headers": {
+              "Link": {
+                "$ref": "#/components/headers/AgentCardLink"
+              },
               "ETag": {
                 "$ref": "#/components/headers/ETag"
               }
@@ -1236,6 +1242,9 @@
               }
             },
             "headers": {
+              "Link": {
+                "$ref": "#/components/headers/AgentCardLink"
+              },
               "ETag": {
                 "$ref": "#/components/headers/ETag"
               }
@@ -2355,6 +2364,12 @@
       }
     },
     "headers": {
+      "AgentCardLink": {
+        "description": "Optional RFC 8288 link with relation https://dac-plane.dev/relations/a2a-agent-card. Served for active agents when an A2A public origin is configured.",
+        "schema": {
+          "type": "string"
+        }
+      },
       "ETag": {
         "description": "Strong entity tag carrying the record version.",
         "schema": {

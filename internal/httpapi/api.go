@@ -18,6 +18,7 @@ import (
 	"log/slog"
 	"math"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -69,6 +70,8 @@ type Options struct {
 	// artifact records are served and their content answers
 	// artifact-unavailable.
 	ArtifactDownloads *ArtifactFetcher
+	// A2APublicOrigin enables agent card discovery links for active records.
+	A2APublicOrigin string
 }
 
 // API is the Surface API handler.
@@ -77,6 +80,7 @@ type API struct {
 	auth    Authenticator
 	logger  *slog.Logger
 	options Options
+	a2a     *url.URL
 	mux     *http.ServeMux
 }
 
@@ -98,6 +102,14 @@ func New(pool *pgxpool.Pool, auth Authenticator, logger *slog.Logger, options Op
 		options.StreamLifetime = 10 * time.Minute
 	}
 	api := &API{pool: pool, auth: auth, logger: logger, options: options, mux: http.NewServeMux()}
+	if options.A2APublicOrigin != "" {
+		origin, err := url.Parse(options.A2APublicOrigin)
+		if err != nil || origin.Scheme != "https" || origin.Hostname() == "" || origin.User != nil ||
+			(origin.Path != "" && origin.EscapedPath() != "/") || origin.RawQuery != "" || origin.ForceQuery || origin.Fragment != "" {
+			return nil, errors.New("DAC_A2A_PUBLIC_ORIGIN must be a plain HTTPS origin")
+		}
+		api.a2a = origin
+	}
 	for _, route := range api.routes() {
 		api.mux.Handle(route.pattern, route.handler)
 	}

@@ -30,7 +30,7 @@ func (a *API) createAgent(w http.ResponseWriter, r *http.Request, actor identity
 		return err
 	}
 	w.Header().Set("Location", "/v1/tenants/"+actor.Tenant().String()+"/agents/"+agent.ID.String())
-	writeAgent(w, http.StatusCreated, agent)
+	a.writeAgent(w, http.StatusCreated, agent)
 	return nil
 }
 
@@ -52,7 +52,7 @@ func (a *API) getAgent(w http.ResponseWriter, r *http.Request, actor identity.Au
 	if err != nil {
 		return err
 	}
-	writeAgent(w, http.StatusOK, agent)
+	a.writeAgent(w, http.StatusOK, agent)
 	return nil
 }
 
@@ -77,7 +77,7 @@ func (a *API) reviseAgent(w http.ResponseWriter, r *http.Request, actor identity
 	if err != nil {
 		return err
 	}
-	writeAgent(w, http.StatusOK, agent)
+	a.writeAgent(w, http.StatusOK, agent)
 	return nil
 }
 
@@ -101,7 +101,7 @@ func (a *API) retireAgent(w http.ResponseWriter, r *http.Request, actor identity
 	if err != nil {
 		return err
 	}
-	writeAgent(w, http.StatusOK, agent)
+	a.writeAgent(w, http.StatusOK, agent)
 	return nil
 }
 
@@ -123,7 +123,12 @@ func (a *API) getAgentRevision(w http.ResponseWriter, r *http.Request, actor ide
 	return nil
 }
 
-func writeAgent(w http.ResponseWriter, status int, agent lifecycle.Agent) {
+func (a *API) writeAgent(w http.ResponseWriter, status int, agent lifecycle.Agent) {
 	w.Header().Set("ETag", etag(agent.Version))
+	if a.a2a != nil && agent.State == lifecycle.AgentActive {
+		card := *a.a2a
+		card.Path = "/a2a/v1/tenants/" + agent.Tenant.String() + "/agents/" + agent.ID.String() + "/.well-known/agent-card.json"
+		w.Header().Set("Link", `<`+card.String()+`>; rel="https://dac-plane.dev/relations/a2a-agent-card"`)
+	}
 	writeJSON(w, status, agent)
 }

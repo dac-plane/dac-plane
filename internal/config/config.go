@@ -59,6 +59,7 @@ type Config struct {
 	Deployment              Deployment
 	ConnectorGatewayURL     string
 	ConnectorGatewayKey     string
+	A2APublicOrigin         string
 	// ArtifactDownloadOrigins are the HTTPS origins dac-plane may
 	// fetch artifact stores' presigned reads from (ADR-0025). Empty, the
 	// Surface API serves artifact records but not their content.
@@ -104,6 +105,7 @@ func Load(lookup func(string) (string, bool)) (Config, error) {
 		TLSCertFile:            setting(lookup, tlsCertFileEnv, ""),
 		TLSKeyFile:             setting(lookup, tlsKeyFileEnv, ""),
 		Deployment:             Deployment(setting(lookup, deploymentEnv, string(DeploymentProduction))),
+		A2APublicOrigin:        setting(lookup, "DAC_A2A_PUBLIC_ORIGIN", ""),
 	}
 	cfg.ConnectorGatewayURL = setting(lookup, "DAC_CONNECTOR_GATEWAY_URL", "")
 	cfg.ConnectorGatewayKey, err = secret(lookup, "DAC_CONNECTOR_GATEWAY_KEY")
