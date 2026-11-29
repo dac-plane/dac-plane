@@ -8,10 +8,16 @@ When a user delegates work, dac-plane records the task, tracks each attempt, and
 reviews available through the Surface API. A user can return to the task, see what happened, and decide whether to cancel
 the work or ask for changes. Task history stays in dac-plane when you change a runtime, environment or surface.
 
+A support app could let a customer delegate a bug investigation to an agent, require approval before it posts a
+GitHub comment, and show the customer the findings for review.
+
+**[Try dac-plane locally](getting-started.md)** with simulated providers and no provider accounts.
+
+[Give feedback](https://github.com/dac-plane/dac-plane/issues) · [Contribute](https://github.com/dac-plane/dac-plane/blob/main/CONTRIBUTING.md)
+
 ![dac-plane sits between the surfaces where people ask for work and the providers that do it. Surfaces call it through the Surface API. Agent runtimes, environments, enforcement gateways and artifact stores connect to it through adapters. An OIDC identity provider issues the tokens.](assets/overview.png)
 
 - [Why dac-plane](why-dac-plane.md): see where it fits when you build an agent product.
-- [Getting started](getting-started.md): run dac-plane against simulated providers.
 - [Concepts](concepts.md): the records dac-plane owns and how work moves through them.
 - [Build an agent product](build-a-product.md): what you build, what dac-plane provides, and the decisions in order.
 - [Deploy](deploy/index.md) and [operate](operate/index.md) a deployment.
