@@ -100,6 +100,8 @@ The [Kubernetes environment adapter](../deploy/kubernetes-environments.md) runs 
 | `DAC_KUBE_RUNTIME_NAMESPACE` | yes | | Namespace of the runtime adapter pods allowed to reach the exec server. |
 | `DAC_KUBE_RUNTIME_CLASS` | yes | | RuntimeClass of the environment pods. |
 | `DAC_KUBE_IMAGE` | yes | | Digest-pinned image containing a compatible Codex exec server and workspace tools. |
+| `DAC_KUBE_EXEC_PROXY_IMAGE` | yes | | Digest of the `dac-kubernetes-adapter` image used as the exec server's TLS sidecar. |
+| `DAC_KUBE_EXEC_TLS_SECRET` | yes | | TLS secret in the environment namespace. Only the sidecar mounts it. |
 | `DAC_KUBE_PROXY` | yes | | Stable HTTP proxy IP and TCP port, such as `10.0.1.20:3128`. |
 | `DAC_KUBE_STATE` | yes | | Persistent journal file on a writable volume. |
 | `DAC_ENVIRONMENT_ATTACH_KEY_FILE` | yes | | File holding at least 32 bytes of key material shared with the runtime adapter. |

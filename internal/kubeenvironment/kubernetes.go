@@ -12,7 +12,6 @@ import (
 	"net/url"
 	"os"
 	"reflect"
-	"strconv"
 	"strings"
 	"time"
 )
@@ -25,6 +24,8 @@ const (
 	labelRuntime = "dac-plane.dev/exec-client"
 	policyName   = "dac-plane-environment"
 	execPort     = 8080
+	// ExecBackendAddress is reachable only from containers in the same pod.
+	ExecBackendAddress = "127.0.0.1:8081"
 )
 
 type object map[string]any
@@ -255,6 +256,9 @@ func (a *Adapter) deleteService(ctx context.Context, opTenant, provisionID, podN
 
 func (a *Adapter) podManifest(name, tenant, operation, tokenHash string, lifetime int64) object {
 	proxy := (&url.URL{Scheme: "http", Host: a.config.Proxy.String()}).String()
+	// Codex listens on pod loopback. The service reaches only the TLS proxy.
+	backend := (&url.URL{Scheme: "ws", Host: ExecBackendAddress}).String()
+	containerSecurity := object{"allowPrivilegeEscalation": false, "capabilities": object{"drop": []string{"ALL"}}}
 	return object{
 		"apiVersion": "v1", "kind": "Pod",
 		"metadata": object{"name": name, "labels": object{labelKind: "kubernetes", labelAttempt: name},
@@ -265,17 +269,26 @@ func (a *Adapter) podManifest(name, tenant, operation, tokenHash string, lifetim
 			"terminationGracePeriodSeconds": 5,
 			"securityContext": object{"runAsNonRoot": true, "runAsUser": 1000, "runAsGroup": 1000, "fsGroup": 1000,
 				"seccompProfile": object{"type": "RuntimeDefault"}},
-			"volumes": []object{{"name": "workspace", "emptyDir": object{"sizeLimit": "2Gi"}}, {"name": "tmp", "emptyDir": object{"sizeLimit": "1Gi"}}},
+			"volumes": []object{
+				{"name": "workspace", "emptyDir": object{"sizeLimit": "2Gi"}},
+				{"name": "tmp", "emptyDir": object{"sizeLimit": "1Gi"}},
+				{"name": "exec-tls", "secret": object{"secretName": a.config.ExecTLSSecret, "defaultMode": 0440}},
+			},
 			"containers": []object{{
 				"name": "exec", "image": a.config.Image, "command": []string{"codex", "exec-server"},
-				"args":            []string{"--listen", "ws://0.0.0.0:" + strconv.Itoa(execPort), "--ws-auth", "capability-token", "--ws-token-sha256", tokenHash},
+				"args":            []string{"--listen", backend, "--ws-auth", "capability-token", "--ws-token-sha256", tokenHash},
 				"workingDir":      "/workspace",
-				"readinessProbe":  object{"tcpSocket": object{"port": execPort}, "periodSeconds": 1},
-				"securityContext": object{"allowPrivilegeEscalation": false, "capabilities": object{"drop": []string{"ALL"}}},
+				"securityContext": containerSecurity,
 				"resources": object{"limits": object{"cpu": "2", "memory": "2Gi", "ephemeral-storage": "3Gi"},
 					"requests": object{"cpu": "100m", "memory": "128Mi"}},
 				"volumeMounts": []object{{"name": "workspace", "mountPath": "/workspace"}, {"name": "tmp", "mountPath": "/tmp"}},
 				"env":          []object{{"name": "HOME", "value": "/workspace"}, {"name": "CODEX_HOME", "value": "/tmp/codex"}, {"name": "HTTP_PROXY", "value": proxy}, {"name": "HTTPS_PROXY", "value": proxy}},
+			}, {
+				"name": "exec-tls", "image": a.config.ExecProxyImage, "args": []string{"exec-tls"},
+				"readinessProbe":  object{"httpGet": object{"scheme": "HTTPS", "path": "/ready", "port": execPort}, "periodSeconds": 1},
+				"securityContext": containerSecurity,
+				"resources":       object{"limits": object{"cpu": "250m", "memory": "128Mi"}, "requests": object{"cpu": "25m", "memory": "16Mi"}},
+				"volumeMounts":    []object{{"name": "exec-tls", "mountPath": "/exec-tls", "readOnly": true}},
 			}},
 		},
 	}

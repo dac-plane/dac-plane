@@ -32,6 +32,7 @@ var imageDigest = regexp.MustCompile(`^.+@sha256:[a-f0-9]{64}$`)
 
 type Config struct {
 	Origin, TokenFile, Namespace, RuntimeNamespace, RuntimeClass, Image string
+	ExecProxyImage, ExecTLSSecret                                       string
 	Proxy                                                               netip.AddrPort
 	AttachKey                                                           []byte
 	Store                                                               *journal.Store
@@ -52,10 +53,11 @@ func New(config Config) (*Adapter, error) {
 		return nil, errors.New("Kubernetes API must be a plain HTTPS origin")
 	}
 	if !dnsLabel.MatchString(config.Namespace) || !dnsLabel.MatchString(config.RuntimeNamespace) || !dnsLabel.MatchString(config.RuntimeClass) ||
-		!imageDigest.MatchString(config.Image) || !config.Proxy.IsValid() || config.Proxy.Port() == 0 ||
+		!imageDigest.MatchString(config.Image) || !imageDigest.MatchString(config.ExecProxyImage) || !dnsLabel.MatchString(config.ExecTLSSecret) ||
+		!config.Proxy.IsValid() || config.Proxy.Port() == 0 ||
 		!config.Proxy.Addr().IsGlobalUnicast() || config.Proxy.Addr().Is4In6() || config.Proxy.Addr().Zone() != "" ||
 		len(config.AttachKey) < 32 || config.TokenFile == "" || config.Store == nil {
-		return nil, errors.New("Kubernetes environment configuration requires a namespace, runtime namespace, RuntimeClass, digest-pinned image, proxy IP and port, attach key, token file and journal")
+		return nil, errors.New("Kubernetes environment configuration requires namespaces, RuntimeClass, digest-pinned images, exec TLS secret, egress proxy, attach key, token file and journal")
 	}
 	client := http.Client{Timeout: 5 * time.Second}
 	if config.HTTPClient != nil {

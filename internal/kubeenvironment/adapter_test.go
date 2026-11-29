@@ -139,7 +139,8 @@ func kubernetesFixture(t *testing.T) (*fakeCluster, func() (*Adapter, *journal.S
 		adapter, err := New(Config{
 			Origin: server.URL, HTTPClient: server.Client(), TokenFile: tokenFile, Store: store,
 			Namespace: "attempts", RuntimeNamespace: "runtime", RuntimeClass: "sandboxed",
-			Image: "registry.example/codex@sha256:" + strings.Repeat("a", 64),
+			Image:          "registry.example/codex@sha256:" + strings.Repeat("a", 64),
+			ExecProxyImage: "registry.example/adapter@sha256:" + strings.Repeat("b", 64), ExecTLSSecret: "exec-cert",
 			Proxy: netip.MustParseAddrPort("192.0.2.12:3128"), AttachKey: []byte(strings.Repeat("x", 32)),
 		})
 		if err != nil {
@@ -173,11 +174,17 @@ func TestAttemptPodLifecycleAndReplay(t *testing.T) {
 
 	cluster.mu.Lock()
 	spec := cluster.pod["spec"].(map[string]any)
-	container := spec["containers"].([]any)[0].(map[string]any)
+	containers := spec["containers"].([]any)
+	container := containers[0].(map[string]any)
 	if spec["automountServiceAccountToken"] != false || spec["runtimeClassName"] != "sandboxed" ||
 		spec["restartPolicy"] != "Never" || container["workingDir"] != "/workspace" ||
-		strings.Contains(mustJSON(t, container), strings.Repeat("x", 32)) {
+		!strings.Contains(mustJSON(t, container["args"]), ExecBackendAddress) ||
+		strings.Contains(mustJSON(t, container), strings.Repeat("x", 32)) || strings.Contains(mustJSON(t, container), "exec-tls") {
 		t.Fatalf("unsafe or missing pod settings: %s", mustJSON(t, spec))
+	}
+	if len(containers) != 2 || !strings.Contains(mustJSON(t, containers[1]), `"scheme":"HTTPS"`) ||
+		!strings.Contains(mustJSON(t, containers[1]), `"mountPath":"/exec-tls"`) {
+		t.Fatalf("TLS sidecar settings = %s", mustJSON(t, containers))
 	}
 	policy := mustJSON(t, cluster.policy)
 	if !strings.Contains(policy, "192.0.2.12/32") || !strings.Contains(policy, `"port":3128`) ||

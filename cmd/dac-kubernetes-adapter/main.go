@@ -26,7 +26,13 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	logger := slog.New(slog.NewJSONHandler(os.Stderr, nil))
-	if err := run(ctx, logger); err != nil && !errors.Is(err, context.Canceled) {
+	var err error
+	if len(os.Args) == 2 && os.Args[1] == "exec-tls" {
+		err = serveExecTLS(ctx)
+	} else {
+		err = run(ctx, logger)
+	}
+	if err != nil && !errors.Is(err, context.Canceled) {
 		logger.Error("Kubernetes environment adapter stopped", "error", err)
 		os.Exit(1)
 	}
@@ -62,6 +68,7 @@ func run(ctx context.Context, logger *slog.Logger) error {
 		Origin: "https://kubernetes.default.svc", TokenFile: serviceAccount + "token",
 		Namespace: os.Getenv("DAC_KUBE_NAMESPACE"), RuntimeNamespace: os.Getenv("DAC_KUBE_RUNTIME_NAMESPACE"),
 		RuntimeClass: os.Getenv("DAC_KUBE_RUNTIME_CLASS"), Image: os.Getenv("DAC_KUBE_IMAGE"),
+		ExecProxyImage: os.Getenv("DAC_KUBE_EXEC_PROXY_IMAGE"), ExecTLSSecret: os.Getenv("DAC_KUBE_EXEC_TLS_SECRET"),
 		Proxy: proxy, AttachKey: []byte(strings.TrimSpace(string(attachKey))), Store: store,
 		HTTPClient: &http.Client{Transport: &http.Transport{TLSClientConfig: kubeTLS}},
 	})

@@ -25,10 +25,13 @@ whose identity is preserved by your CNI's policy enforcement.
    [common adapter settings](../reference/configuration.md#every-adapter).
 4. Set the [Kubernetes adapter settings](../reference/configuration.md#dac-kubernetes-adapter).
    The workspace image must contain a pinned compatible Codex CLI and the tools its workspace
-   sandbox needs. The configured RuntimeClass must support that sandbox.
+   sandbox needs. The configured RuntimeClass must support that sandbox. Create a TLS secret
+   in the environment namespace with a certificate for `*.dac-plane-environments.svc`. Mount its
+   issuer CA in the runtime's trust store. The adapter image also runs the TLS sidecar. Use its
+   digest in `DAC_KUBE_EXEC_PROXY_IMAGE`.
 5. Label the Codex adapter pod template `dac-plane.dev/exec-client: "true"` in the runtime
    namespace. Mount the same attach key on both adapters. Set `DAC_CODEX_EXEC_SERVER_URL` to
-   `ws://{resource}.dac-plane-environments.svc:8080` and `DAC_CODEX_WORKSPACE` to `/workspace`.
+   `wss://{resource}.dac-plane-environments.svc:8080` and `DAC_CODEX_WORKSPACE` to `/workspace`.
 6. Reference the registered environment provider when provisioning an agent and submit a task.
 
 The adapter writes a running observation after the pod passes its readiness probe. A stop requests
