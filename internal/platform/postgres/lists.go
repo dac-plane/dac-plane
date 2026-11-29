@@ -25,37 +25,56 @@ type TaskPosition struct {
 
 // TaskFilter narrows a task listing. A zero field does not filter.
 type TaskFilter struct {
-	Owner ids.PrincipalID
-	State lifecycle.TaskState
-	Agent ids.AgentID
+	Owner        ids.PrincipalID
+	States       []lifecycle.TaskState
+	Agent        ids.AgentID
+	UpdatedAfter time.Time
+}
+
+const taskListingFilter = `
+	from task t
+	where tenant_id = $1
+	  and ($2::uuid is null or owner_id = $2::uuid)
+	  and ($3::text[] is null or state = any($3::text[]))
+	  and ($4::text is null or to_jsonb(t)->>'agent_id' = $4::text)
+	  and ($5::timestamptz is null or updated_at >= $5::timestamptz)`
+
+func (filter TaskFilter) args(tenant ids.TenantID) []any {
+	var owner, agent, updated any
+	var states []string
+	if !filter.Owner.IsZero() {
+		owner = filter.Owner.String()
+	}
+	for _, state := range filter.States {
+		states = append(states, string(state))
+	}
+	if !filter.Agent.IsZero() {
+		agent = filter.Agent.String()
+	}
+	if !filter.UpdatedAfter.IsZero() {
+		updated = filter.UpdatedAfter
+	}
+	return []any{tenant.String(), owner, states, agent, updated}
+}
+
+// CountTasks counts matches before cursor pagination.
+func CountTasks(ctx context.Context, q Querier, tenant ids.TenantID, filter TaskFilter) (int64, error) {
+	var total int64
+	err := q.QueryRow(ctx, `select count(*) `+taskListingFilter, filter.args(tenant)...).Scan(&total)
+	return total, err
 }
 
 // ListTaskPositions returns up to limit tasks of the tenant, newest first by
 // creation, that come after position when it is set. The caller reads each task.
 func ListTaskPositions(ctx context.Context, q Querier, tenant ids.TenantID, filter TaskFilter, after *TaskPosition, limit int) ([]TaskPosition, error) {
-	var owner, state, agent, createdAt, taskID any
-	if !filter.Owner.IsZero() {
-		owner = filter.Owner.String()
-	}
-	if filter.State != "" {
-		state = string(filter.State)
-	}
-	if !filter.Agent.IsZero() {
-		agent = filter.Agent.String()
-	}
+	var createdAt, taskID any
 	if after != nil {
 		createdAt, taskID = after.CreatedAt, after.Task.String()
 	}
-	rows, err := q.Query(ctx, `
-		select task_id::text, created_at from task t
-		where tenant_id = $1
-		  and ($2::uuid is null or owner_id = $2::uuid)
-		  and ($3::text is null or state = $3::text)
-		  and ($4::text is null or to_jsonb(t)->>'agent_id' = $4::text)
-		  and ($5::timestamptz is null or (created_at, task_id) < ($5::timestamptz, $6::uuid))
+	rows, err := q.Query(ctx, `select task_id::text, created_at `+taskListingFilter+`
+		  and ($6::timestamptz is null or (created_at, task_id) < ($6::timestamptz, $7::uuid))
 		order by created_at desc, task_id desc
-		limit $7`,
-		tenant.String(), owner, state, agent, createdAt, taskID, limit,
+		limit $8`, append(filter.args(tenant), createdAt, taskID, limit)...,
 	)
 	if err != nil {
 		return nil, err

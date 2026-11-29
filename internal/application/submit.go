@@ -150,8 +150,10 @@ func (c SubmitTask) validate() error {
 		return err
 	}
 	switch {
-	case c.At.IsZero() || c.Deadline.IsZero():
-		return fmt.Errorf("%w: a command time and a deadline are required", ErrInvalidCommand)
+	case c.At.IsZero():
+		return fmt.Errorf("%w: a command time is required", ErrInvalidCommand)
+	case c.Deadline.IsZero() && c.Agent.IsZero():
+		return fmt.Errorf("%w: a deadline is required without an agent", ErrInvalidCommand)
 	case c.Provider.IsZero() && c.Agent.IsZero():
 		return fmt.Errorf("%w: a provider is required", ErrInvalidCommand)
 	case c.EnvironmentProvider.IsZero() && c.Agent.IsZero():
@@ -257,6 +259,11 @@ func (c SubmitTask) checkDeadline() error {
 }
 
 func submit(ctx context.Context, u *unit, cmd SubmitTask) (json.RawMessage, error) {
+	// Set the deadline only on the first execution. Keeping the omission in
+	// the fingerprint lets a retry with the same payload find its original deadline.
+	if cmd.Deadline.IsZero() {
+		cmd.Deadline = cmd.At.Add(time.Hour)
+	}
 	if err := cmd.checkDeadline(); err != nil {
 		return nil, err
 	}

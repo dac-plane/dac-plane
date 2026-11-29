@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"crypto/x509"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
@@ -16,6 +17,7 @@ import (
 	"time"
 
 	"github.com/dac-plane/dac-plane/internal/a2asurface"
+	"github.com/dac-plane/dac-plane/internal/application"
 	"github.com/dac-plane/dac-plane/internal/contracts"
 	"github.com/dac-plane/dac-plane/internal/httpapi"
 	"github.com/dac-plane/dac-plane/internal/identity"
@@ -110,7 +112,6 @@ func TestA2ASendsAndAnswersASimulatorQuestion(t *testing.T) {
 	}
 	send := map[string]any{
 		"message":       map[string]any{"messageId": "a2a-test-start", "role": "ROLE_USER", "parts": []map[string]string{{"text": "Review the work"}}},
-		"metadata":      map[string]any{"dacPlaneDeadline": time.Now().UTC().Add(time.Hour)},
 		"configuration": map[string]bool{"returnImmediately": true},
 	}
 	var result struct {
@@ -252,5 +253,131 @@ func TestA2ASendsAndAnswersASimulatorQuestion(t *testing.T) {
 	message["messageId"], message["parts"] = "a2a-test-review", []map[string]any{{"data": review}}
 	if got := rpc("SendMessage", reply); !bytes.Contains(got, []byte("TASK_STATE_COMPLETED")) {
 		t.Fatalf("final task = %s", got)
+	}
+
+	send["message"].(map[string]any)["messageId"] = "a2a-second-task"
+	rpc("SendMessage", send)
+	type taskPage struct {
+		Tasks         []map[string]json.RawMessage
+		NextPageToken string
+		PageSize      int
+		TotalSize     int
+	}
+	listPage := func(args map[string]any) taskPage {
+		t.Helper()
+		data := rpc("ListTasks", args)
+		var result struct{ Result taskPage }
+		if err := json.Unmarshal(data, &result); err != nil {
+			t.Fatalf("decode task page %s: %v", data, err)
+		}
+		return result.Result
+	}
+	first := listPage(map[string]any{"pageSize": 1})
+	if first.TotalSize != 2 || first.PageSize != 1 || len(first.Tasks) != 1 || first.NextPageToken == "" {
+		t.Fatalf("first task page = %+v", first)
+	}
+	second := listPage(map[string]any{"pageSize": 1, "pageToken": first.NextPageToken})
+	if second.TotalSize != 2 || len(second.Tasks) != 1 || second.NextPageToken != "" || string(second.Tasks[0]["id"]) != `"`+task.String()+`"` || second.Tasks[0]["artifacts"] != nil {
+		t.Fatalf("second task page = %+v", second)
+	}
+	completed := listPage(map[string]any{"status": "TASK_STATE_COMPLETED", "includeArtifacts": true})
+	if completed.TotalSize != 1 || len(completed.Tasks) != 1 || !bytes.Contains(completed.Tasks[0]["artifacts"], []byte(artifactURL)) {
+		t.Fatalf("completed task page = %+v", completed)
+	}
+	future := listPage(map[string]any{"statusTimestampAfter": time.Now().Add(time.Hour)})
+	if future.TotalSize != 0 || len(future.Tasks) != 0 {
+		t.Fatalf("future task page = %+v", future)
+	}
+}
+
+func TestA2AConnectorProposalApprovalAndDenial(t *testing.T) {
+	s := newSurface(t)
+	s.registerRuntime(t)
+	agent := decodeInto[lifecycle.Agent](t, s.do(t, call{method: "POST", path: "/agents", as: "owner", key: "connector-agent", body: s.agentBody("Reviewer")}), 201)
+	request := s.submitBody()
+	request.Agent = agent.ID
+	request.Provider, request.EnvironmentProvider = ids.ProviderID{}, ids.ProviderID{}
+	sub := decodeInto[httpapi.SubmissionBody](t, s.do(t, call{method: "POST", path: "/tasks", as: "owner", key: "connector-task", body: request}), 201)
+	connection, _ := prepareConnectorReview(t, s, sub)
+	reviewGrant(t, s, sub.Task.ID, connection, identity.PermissionAsk)
+	upstream := httptest.NewTLSServer(s.server.Config.Handler)
+	defer upstream.Close()
+	h, err := a2asurface.New("https://a2a.example", upstream.URL, upstream.Client().Transport)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rpc := func(actor, method string, args any) []byte {
+		t.Helper()
+		body, err := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 1, "method": method, "params": args})
+		if err != nil {
+			t.Fatal(err)
+		}
+		path := "/a2a/v1/tenants/" + s.tenant.String() + "/agents/" + agent.ID.String() + "/rpc"
+		r := httptest.NewRequestWithContext(s.ctx, http.MethodPost, path, bytes.NewReader(body))
+		r.Header.Set("Authorization", "Bearer "+s.token(t, actor))
+		r.Header.Set("A2A-Version", "1.0")
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, r)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("%s as %s: %d %s", method, actor, rec.Code, rec.Body)
+		}
+		return rec.Body.Bytes()
+	}
+
+	task := sub.Task.ID.String()
+	for _, tc := range []struct{ decision, input string }{
+		{"approve_once", `{"number":7}`},
+		{"deny", `{"number":8}`},
+	} {
+		input := json.RawMessage(tc.input)
+		pending, err := application.CallConnector(s.ctx, s.pool, s.tenant, sub.Attempt.ID, connection.ID, "get_issue", input)
+		if !errors.Is(err, application.ErrConnectorApprovalPending) {
+			t.Fatalf("%s call did not request approval: %v", tc.decision, err)
+		}
+		var result struct {
+			Result struct {
+				Status struct {
+					Message struct {
+						Parts []struct{ Data map[string]any }
+					}
+				}
+			}
+		}
+		read := rpc("owner", "GetTask", map[string]string{"id": task})
+		if err := json.Unmarshal(read, &result); err != nil || len(result.Result.Status.Message.Parts) != 2 {
+			t.Fatalf("owner did not receive pending proposal: %s (%v)", read, err)
+		}
+		action := result.Result.Status.Message.Parts[1].Data
+		if action["action"] != "approval" || action["inputDigest"] != string(pending.InputDigest) || !bytes.Contains(read, []byte(tc.input)) {
+			t.Fatalf("proposal did not bind the exact connector input: %s", read)
+		}
+		reader := rpc("reader", "GetTask", map[string]string{"id": task})
+		if bytes.Contains(reader, []byte(tc.input)) || bytes.Contains(reader, []byte(string(pending.InputDigest))) {
+			t.Fatalf("tenant reader received private proposal: %s", reader)
+		}
+		action["decision"] = tc.decision
+		reply := map[string]any{
+			"message": map[string]any{"messageId": "connector-" + tc.decision, "taskId": task, "role": "ROLE_USER",
+				"parts": []map[string]any{{"data": action}}},
+			"configuration": map[string]bool{"returnImmediately": true},
+		}
+		if tc.decision == "approve_once" {
+			action["inputDigest"] = string(identity.DigestOf([]byte("changed input")))
+			if bad := rpc("owner", "SendMessage", reply); !bytes.Contains(bad, []byte(`"code":-32602`)) {
+				t.Fatalf("changed input digest was not refused: %s", bad)
+			}
+			action["inputDigest"] = string(pending.InputDigest)
+		}
+		if accepted := rpc("owner", "SendMessage", reply); bytes.Contains(accepted, []byte(`"error"`)) {
+			t.Fatalf("%s failed: %s", tc.decision, accepted)
+		}
+		resumed, err := application.ResumeConnectorCall(s.ctx, s.pool, s.tenant, sub.Attempt.ID, pending.Operation, input)
+		if tc.decision == "deny" {
+			if !errors.Is(err, application.ErrConnectorDenied) || resumed.Execution != nil {
+				t.Fatalf("denied call became executable: %+v %v", resumed, err)
+			}
+		} else if err != nil || resumed.Execution == nil || !bytes.Equal(resumed.Execution.Input, input) {
+			t.Fatalf("approved call did not resume with the exact input: %+v %v", resumed, err)
+		}
 	}
 }

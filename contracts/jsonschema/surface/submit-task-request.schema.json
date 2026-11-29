@@ -6,7 +6,6 @@
   "required": [
     "objective",
     "acceptance_criteria",
-    "deadline",
     "unit",
     "ceiling",
     "amount"
@@ -21,7 +20,8 @@
     {
       "required": [
         "provider_id",
-        "environment_provider_id"
+        "environment_provider_id",
+        "deadline"
       ]
     }
   ],
@@ -59,6 +59,7 @@
       ]
     },
     "deadline": {
+      "description": "Required without agent_id. An agent-delegated task defaults to one hour from its original submission.",
       "$ref": "../identity/common.schema.json#/$defs/timestamp"
     },
     "unit": {

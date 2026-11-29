@@ -62,7 +62,7 @@ implementation. Bind reads, retries and follow-ups to tenant, agent and caller v
 message identifies an existing context, resolve its existing task first and reject mismatched
 identifiers. For the initial submission, derive its command key from the caller's stable A2A
 message ID and agent scope. The deadline is an absolute timestamp supplied in request metadata or
-derived from the time in a UUIDv7 message ID. Surface API replay requires the same deadline and
+set by the Surface API to one hour from the original submission. Surface API replay requires the same deadline and
 body. Read task events with the Surface API cursor and re-read on reset.
 
 Translate questions, approvals and reviews to input requests carrying a typed action reference.

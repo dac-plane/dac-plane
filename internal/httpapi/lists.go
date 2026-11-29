@@ -20,6 +20,7 @@ import (
 type TaskListBody struct {
 	Tasks      []lifecycle.Task `json:"tasks"`
 	NextCursor string           `json:"next_cursor,omitempty"`
+	Total      *int64           `json:"total,omitempty"`
 }
 
 func (a *API) listTasks(w http.ResponseWriter, r *http.Request, actor identity.AuthorizationContext) error {
@@ -35,8 +36,26 @@ func (a *API) listTasks(w http.ResponseWriter, r *http.Request, actor identity.A
 		}
 		request.Limit = limit
 	}
-	if text := query.Get("state"); text != "" {
-		request.State = lifecycle.TaskState(text)
+	for _, value := range query["state"] {
+		if value != "" {
+			request.States = append(request.States, lifecycle.TaskState(value))
+		}
+	}
+	if len(request.States) > len(lifecycle.TaskStates()) {
+		return invalid("too many task states")
+	}
+	if text := query.Get("updated_after"); text != "" {
+		timestamp, err := time.Parse(time.RFC3339Nano, text)
+		if err != nil || timestamp.IsZero() {
+			return invalid("updated_after must be an RFC 3339 timestamp")
+		}
+		request.UpdatedAfter = timestamp
+	}
+	if text := query.Get("include_total"); text != "" {
+		if text != "true" && text != "false" {
+			return invalid("include_total must be true or false")
+		}
+		request.IncludeTotal = text == "true"
 	}
 	if text := query.Get("agent"); text != "" {
 		agent, err := ids.Parse[ids.Agent](text)
@@ -56,7 +75,7 @@ func (a *API) listTasks(w http.ResponseWriter, r *http.Request, actor identity.A
 	if err != nil {
 		return err
 	}
-	body := TaskListBody{Tasks: page.Tasks}
+	body := TaskListBody{Tasks: page.Tasks, Total: page.Total}
 	if page.Next != nil {
 		body.NextCursor = formatTaskCursor(*page.Next)
 	}

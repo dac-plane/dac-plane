@@ -31,6 +31,12 @@
           },
           {
             "$ref": "#/components/parameters/TaskCursor"
+          },
+          {
+            "$ref": "#/components/parameters/TaskUpdatedAfter"
+          },
+          {
+            "$ref": "#/components/parameters/TaskIncludeTotal"
           }
         ],
         "responses": {
@@ -2276,13 +2282,27 @@
           "$ref": "../jsonschema/surface/event.schema.json#/$defs/cursor"
         }
       },
+      "TaskUpdatedAfter": {
+        "name": "updated_after",
+        "in": "query",
+        "description": "Only tasks last updated at or after this timestamp.",
+        "schema": { "type": "string", "format": "date-time" }
+      },
+      "TaskIncludeTotal": {
+        "name": "include_total",
+        "in": "query",
+        "description": "Include the number of visible tasks matching the filters before cursor pagination.",
+        "schema": { "type": "boolean", "default": false }
+      },
       "TaskState": {
         "name": "state",
         "in": "query",
         "required": false,
-        "description": "Only tasks in this state.",
+        "description": "Only tasks in one of these states. Repeat the query parameter for additional states.",
         "schema": {
-          "enum": ["draft", "queued", "running", "waiting_input", "verifying", "ready_for_review", "cancelling", "succeeded", "failed", "rejected", "cancelled"]
+          "type": "array",
+          "maxItems": 11,
+          "items": { "enum": ["draft", "queued", "running", "waiting_input", "verifying", "ready_for_review", "cancelling", "succeeded", "failed", "rejected", "cancelled"] }
         }
       },
       "TaskAgent": {

@@ -28,7 +28,7 @@ type SubmitTaskRequest struct {
 	Objective           string           `json:"objective"`
 	AcceptanceCriteria  []string         `json:"acceptance_criteria"`
 	Demand              contracts.Demand `json:"demand,omitempty"`
-	Deadline            time.Time        `json:"deadline"`
+	Deadline            time.Time        `json:"deadline,omitzero"`
 	Unit                lifecycle.Unit   `json:"unit"`
 	Ceiling             uint64           `json:"ceiling"`
 	Amount              uint64           `json:"amount"`
@@ -47,8 +47,8 @@ func (r SubmitTaskRequest) Validate() error {
 		return fmt.Errorf("%w: a valid objective and acceptance criteria are required", application.ErrInvalidCommand)
 	case r.Demand != "" && !slices.Contains(contracts.Demands(), r.Demand):
 		return fmt.Errorf("%w: unknown demand", application.ErrInvalidCommand)
-	case r.Deadline.IsZero():
-		return fmt.Errorf("%w: deadline is required", application.ErrInvalidCommand)
+	case r.Deadline.IsZero() && r.Agent.IsZero():
+		return fmt.Errorf("%w: deadline is required without agent_id", application.ErrInvalidCommand)
 	case r.Unit.Validate() != nil:
 		return fmt.Errorf("%w: malformed unit", application.ErrInvalidCommand)
 	case r.Ceiling == 0 || r.Ceiling > lifecycle.MaxAmount || r.Amount == 0 || r.Amount > lifecycle.MaxAmount:

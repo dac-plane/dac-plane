@@ -11,8 +11,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-
-	"github.com/google/uuid"
 )
 
 type taskView struct {
@@ -145,18 +143,11 @@ func (h *handler) sendMessage(w http.ResponseWriter, r *http.Request, e endpoint
 			}
 			parts = append(parts, *p.Text)
 		}
-		deadline := args.Metadata.Deadline
-		if deadline.IsZero() {
-			messageID, err := uuid.Parse(args.Message.ID)
-			if err != nil || messageID.Version() != 7 {
-				writeRPCError(w, call.ID, -32602, "Supply dacPlaneDeadline or a UUIDv7 messageId")
-				return
-			}
-			seconds, nanos := messageID.Time().UnixTime()
-			deadline = time.Unix(seconds, nanos).Add(time.Hour)
-		}
-		payload := map[string]any{"agent_id": e.agent, "objective": strings.Join(parts, "\n"), "deadline": deadline.UTC(),
+		payload := map[string]any{"agent_id": e.agent, "objective": strings.Join(parts, "\n"),
 			"acceptance_criteria": []string{"Return a result that addresses the requested work."}, "unit": "tokens", "amount": 100, "ceiling": 1000}
+		if !args.Metadata.Deadline.IsZero() {
+			payload["deadline"] = args.Metadata.Deadline.UTC()
+		}
 		var submitted taskView
 		status, _ := h.callSurface(r.Context(), e, http.MethodPost, "/tasks", payload, commandKey("send", e, args.Message.ID), "", &submitted)
 		if status != http.StatusCreated {
@@ -253,59 +244,133 @@ func taskParam(w http.ResponseWriter, call rpcRequest) (string, bool) {
 	return args.ID, true
 }
 
-func (h *handler) listTasks(w http.ResponseWriter, r *http.Request, e endpoint, call rpcRequest) {
-	var args struct {
-		Tenant    string `json:"tenant"`
-		Context   string `json:"contextId"`
-		Status    string `json:"status"`
-		PageSize  int    `json:"pageSize"`
-		PageToken string `json:"pageToken"`
+type listTaskParams struct {
+	Tenant               string    `json:"tenant"`
+	Context              string    `json:"contextId"`
+	Status               string    `json:"status"`
+	PageSize             *int      `json:"pageSize"`
+	PageToken            string    `json:"pageToken"`
+	HistoryLength        int       `json:"historyLength"`
+	StatusTimestampAfter time.Time `json:"statusTimestampAfter"`
+	IncludeArtifacts     bool      `json:"includeArtifacts"`
+}
+
+type listedTask struct {
+	a2aTask
+	Artifacts *[]a2aArtifact `json:"artifacts,omitempty"`
+}
+
+func listEntry(task a2aTask, includeArtifacts bool) listedTask {
+	entry := listedTask{a2aTask: task}
+	if includeArtifacts {
+		artifacts := task.Artifacts
+		if artifacts == nil {
+			artifacts = []a2aArtifact{}
+		}
+		entry.Artifacts = &artifacts
 	}
-	if len(call.Params) > 0 && json.Unmarshal(call.Params, &args) != nil || args.Tenant != "" || args.PageSize < 0 || args.PageSize > 100 {
+	return entry
+}
+
+func listStates(status string) ([]string, bool) {
+	switch status {
+	case "", "TASK_STATE_AUTH_REQUIRED":
+		return nil, true
+	case "TASK_STATE_SUBMITTED":
+		return []string{"draft", "queued"}, true
+	case "TASK_STATE_WORKING":
+		return []string{"running", "verifying", "cancelling"}, true
+	case "TASK_STATE_INPUT_REQUIRED":
+		return []string{"waiting_input", "ready_for_review"}, true
+	case "TASK_STATE_COMPLETED":
+		return []string{"succeeded"}, true
+	case "TASK_STATE_FAILED":
+		return []string{"failed"}, true
+	case "TASK_STATE_REJECTED":
+		return []string{"rejected"}, true
+	case "TASK_STATE_CANCELED":
+		return []string{"cancelled"}, true
+	default:
+		return nil, false
+	}
+}
+
+func (h *handler) listTasks(w http.ResponseWriter, r *http.Request, e endpoint, call rpcRequest) {
+	var args listTaskParams
+	if (len(call.Params) > 0 && json.Unmarshal(call.Params, &args) != nil) || args.Tenant != "" || args.HistoryLength < 0 ||
+		(args.Context != "" && (!validID(args.Context) || args.PageToken != "")) {
 		writeRPCError(w, call.ID, -32602, "Invalid parameters")
 		return
 	}
-	tasks := []a2aTask{}
+	states, valid := listStates(args.Status)
+	size := 50
+	if args.PageSize != nil {
+		size = *args.PageSize
+	}
+	if !valid || size < 1 || size > 100 {
+		writeRPCError(w, call.ID, -32602, "Invalid status or page size")
+		return
+	}
+	// Artifact projection reads one more task view per entry. Bound the
+	// upstream work when callers opt in to that projection.
+	if args.IncludeArtifacts {
+		size = min(size, 20)
+	}
+	tasks := []listedTask{}
 	next := ""
-	if args.Context != "" {
-		if !validID(args.Context) || args.PageToken != "" {
-			writeRPCError(w, call.ID, -32602, "Invalid context or page token")
-			return
-		}
+	var total int64
+	if args.Status == "TASK_STATE_AUTH_REQUIRED" {
+		// dac-plane has no state authorised by a later authentication step.
+	} else if args.Context != "" {
 		v, _, status := h.readTask(r.Context(), e, args.Context)
-		if status == http.StatusOK && (args.Status == "" || taskState(v.Task.State) == args.Status) {
-			tasks = append(tasks, h.interactiveTask(r.Context(), e, v))
+		if status == http.StatusOK && (args.Status == "" || taskState(v.Task.State) == args.Status) && !v.Task.UpdatedAt.Before(args.StatusTimestampAfter) {
+			tasks = append(tasks, listEntry(h.interactiveTask(r.Context(), e, v), args.IncludeArtifacts))
+			total = 1
 		} else if status != http.StatusOK && status != http.StatusNotFound && status != http.StatusForbidden {
 			writeTaskError(w, call.ID, status)
 			return
 		}
 	} else {
-		size := args.PageSize
-		if size == 0 {
-			size = 50
+		query := url.Values{"agent": {e.agent}, "limit": {strconv.Itoa(size)}, "cursor": {args.PageToken}, "state": states, "include_total": {"true"}}
+		if !args.StatusTimestampAfter.IsZero() {
+			query.Set("updated_after", args.StatusTimestampAfter.UTC().Format(time.RFC3339Nano))
 		}
-		query := url.Values{"agent": {e.agent}, "limit": {strconv.Itoa(size)}, "cursor": {args.PageToken}}
 		var page struct {
 			Tasks []taskRecord `json:"tasks"`
 			Next  string       `json:"next_cursor"`
+			Total *int64       `json:"total"`
 		}
 		status := h.readSurface(r.Context(), e, "/tasks?"+query.Encode(), &page)
 		if status != http.StatusOK {
 			writeCommandError(w, call.ID, status)
 			return
 		}
-		next = page.Next
+		if page.Total == nil {
+			writeRPCError(w, call.ID, -32603, "Surface API did not return a task count")
+			return
+		}
+		next, total = page.Next, *page.Total
 		for _, task := range page.Tasks {
-			if task.Tenant != e.tenant || task.Agent == nil || task.Agent.ID != e.agent || !validID(task.ID) {
-				continue
+			if task.Tenant != e.tenant || task.Agent == nil || task.Agent.ID != e.agent || !validID(task.ID) || taskState(task.State) == "" {
+				writeRPCError(w, call.ID, -32603, "Surface API returned an invalid task page")
+				return
 			}
-			state := taskState(task.State)
-			if state != "" && (args.Status == "" || args.Status == state) {
-				tasks = append(tasks, h.taskResult(e, taskView{Task: task}))
+			view := taskView{Task: task}
+			if args.IncludeArtifacts {
+				var status int
+				view, _, status = h.readTask(r.Context(), e, task.ID)
+				if status != http.StatusOK {
+					writeTaskError(w, call.ID, status)
+					return
+				}
+				if (args.Status != "" && taskState(view.Task.State) != args.Status) || view.Task.UpdatedAt.Before(args.StatusTimestampAfter) {
+					continue
+				}
 			}
+			tasks = append(tasks, listEntry(h.taskResult(e, view), args.IncludeArtifacts))
 		}
 	}
-	writeJSON(w, rpcResponse{Version: "2.0", ID: call.ID, Result: map[string]any{"tasks": tasks, "nextPageToken": next, "pageSize": len(tasks)}})
+	writeJSON(w, rpcResponse{Version: "2.0", ID: call.ID, Result: map[string]any{"tasks": tasks, "nextPageToken": next, "pageSize": size, "totalSize": total}})
 }
 
 func actionMessage(task, id, text string, data map[string]any) map[string]any {

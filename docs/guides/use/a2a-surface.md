@@ -57,8 +57,8 @@ belongs to a different agent. Its result contains the task and context identifie
 ## Start and resume work
 
 Send a `ROLE_USER` message with text parts and a stable `messageId` to `SendMessage` or `SendStreamingMessage`.
-Keep the message and its `metadata.dacPlaneDeadline` identical across retries. The deadline is an absolute
-RFC 3339 timestamp. A UUIDv7 message ID can omit it and uses an hour from the identifier's timestamp.
+Keep the message and its optional `metadata.dacPlaneDeadline` identical across retries. The deadline is
+an absolute RFC 3339 timestamp. Omit it to use one hour from the original submission.
 An initial task reserves 100 tokens against a 1,000-token ceiling. The agent profile supplies its providers.
 
 Set `configuration.returnImmediately` on `SendMessage` to receive a task as soon as dac-plane admits it.
@@ -66,6 +66,10 @@ The blocking form waits up to 20 seconds for an input request or final state. If
 with the same message or call `SubscribeToTask` with the returned task ID when you have it. Streaming
 returns the current task, then status and artifact updates. A caller can resume with the SSE event ID.
 Streams end at an input request, a final state, or the connection's two-minute limit.
+
+`ListTasks` filters by status, context, and status update time. It reports the number of visible matches
+before pagination. Use `includeArtifacts` to request artifact links, with up to 20 tasks per page.
+The surface does not retain a conversation transcript for `historyLength`.
 Each surface process allows up to 32 concurrent streams and blocking sends. At capacity it returns
 HTTP 429 with `Retry-After`. Use the same message ID when retrying a send.
 
