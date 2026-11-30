@@ -12,12 +12,14 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/netip"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -184,10 +186,21 @@ func TestKindExecClient(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 25*time.Second)
 	defer cancel()
-	conn, _, err := websocket.Dial(ctx, config.URL, &websocket.DialOptions{
+	options := &websocket.DialOptions{
 		HTTPClient: qualificationHTTPClient(t, config.CA),
 		HTTPHeader: http.Header{"Authorization": {"Bearer " + config.Token}},
-	})
+	}
+	conn, _, err := websocket.Dial(ctx, config.URL, options)
+	// The pod readiness probe reaches the pod IP directly. Service routing
+	// can still be converging when the runtime pod first tries the ClusterIP.
+	for errors.Is(err, syscall.ECONNREFUSED) {
+		select {
+		case <-ctx.Done():
+			t.Fatalf("exec Service did not become reachable: %v (%v)", ctx.Err(), err)
+		case <-time.After(250 * time.Millisecond):
+		}
+		conn, _, err = websocket.Dial(ctx, config.URL, options)
+	}
 	if err != nil {
 		t.Fatal(err)
 	}
