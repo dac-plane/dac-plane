@@ -59,7 +59,7 @@ Work locally in this order, with a verified checkpoint at each boundary.
 | Gap | When it blocks |
 |---|---|
 | Routable readiness and 1.0 binding in the native orchestrator | Native orchestrator routing |
-| Per-owner credential binding, spending account, and reversible suspend | Shared-tenant use of the native provisioner |
+| Suspend and billing account (ADR-0030), and result review by an orchestrator | Native orchestrator provisioner |
 | A visible immutable proposal for additional approval sources | Approving actions beyond the supported connector flow |
 
 The first checkpoint is observable provisioning against the public API. The A2A surface and the
@@ -74,18 +74,6 @@ Kubernetes adapter each have an independent end-to-end gate.
    chronological order, retry stability, and reads through a fresh gateway. Run the simulator
    lifecycle with a scoped orchestrator principal to verify question and review replies.
 
-### Native provisioner (#191)
-
-1. Agree with the orchestrator maintainer on a durable binding from owner and agent kind to the
-   dac-plane tenant, principal, agent record, registry name and spending account. Verify two owners
-   cannot read or mutate each other's tasks and that a mismatched spending account is refused.
-2. Wire `ensure_ready` to create or read the bound record, discover its authenticated card, and
-   return the registry name only after its A2A 1.0 interface is routable. Verify concurrent
-   `ensure_ready` calls converge on that record.
-3. Persist reversible suspension in orchestrator routing and use dac-plane retirement for permanent
-   deletion. Verify suspend and resume preserve the record and card URL. Run one live delegation
-   with dac-plane and the existing provisioner both configured.
-
 The Rust provisioning client probes the authenticated card and a read-only A2A 1.0 RPC at the
 origin and paths from the trusted binding. The native driver fetches the card again on each
 operation, so its production route needs the same check before forwarding the bound credential.
@@ -94,10 +82,21 @@ passed card discovery, initial streaming delegation, idempotent replay, recovery
 message ID, and starting a distinct task in the same context. The Go integration test covers
 context pagination, replay, and refusal to join from another principal or agent.
 
-The next decision is which orchestrator-owned store will keep the owner and kind binding, which
-credential source will supply the associated tenant principal, and which service will enforce the
-bound spending account. Suspension must also be enforced wherever the orchestrator resolves that
-registry entry, including after a process restart. Reuse the same record and card on resume.
+### Orchestrator-owned agents (#191, ADR-0030)
+
+[ADR-0030](../docs/adr/0030-orchestrator-agents-suspend-billing-account.md) settles identity, suspension,
+the billing account and text answers. Result review by an orchestrator stays open.
+
+1. Accept a text part as the answer to a task's single open one-prompt question. Verify replay after
+   success, refusal to answer a later question with the same message, and that text never decides an
+   approval or a review.
+2. Add the `suspended` agent state with suspend and resume. Verify creator-only commands, refusal of new
+   tasks and grants, a held name, continued access to existing tasks, retirement from either state and
+   the earlier schema.
+3. Add the optional billing account at creation. Verify its alphabet, that only the creator reads it and
+   that revisions, audit and events omit it.
+4. Add suspend, resume and the account to the Rust provisioning client, then implement the
+   orchestrator's `AgentProvisioner` and registry against it in the orchestrator's repository.
 
 ## First checkpoint evidence
 

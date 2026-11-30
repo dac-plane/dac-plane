@@ -92,5 +92,11 @@ same task and context IDs and a new stable message ID:
 | `review` | `revisionId`, `taskVersion`, `decision` set to `accept` or `reject` |
 | `approval` | `attentionId`, `attentionVersion`, `decision` set to `deny` or `approve_once`. For `approve_once`, echo the `inputDigest` of the connector proposal shown in the status message. Other action approvals use the Surface API. |
 
+A task with exactly one open question of one prompt also accepts the answer as a single text part with
+its `taskId`, so a plain A2A client can continue it
+([ADR-0030](https://github.com/dac-plane/dac-plane/blob/main/docs/adr/0030-orchestrator-agents-suspend-billing-account.md)).
+A retry with the same message ID changes nothing. Approvals, result reviews, several open questions and
+questions with several prompts require the structured action.
+
 Artifact parts point to authenticated HTTPS downloads on the A2A surface. Use the Surface API bearer for
 that download. The Surface API serves the bytes through its configured artifact store.

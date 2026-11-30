@@ -219,3 +219,69 @@ func TestConnectorApprovalRequiresTheVisibleProposal(t *testing.T) {
 		t.Fatalf("owner approval = %s", got)
 	}
 }
+
+// Text answers one open question with one prompt, and decides nothing else.
+func TestTextReply(t *testing.T) {
+	const api = "/v1/tenants/" + tenantID
+	question := map[string]any{"attention_id": otherID, "task_id": taskID, "kind": "question", "state": "pending", "version": 2}
+	approval := map[string]any{"attention_id": agentID, "task_id": taskID, "kind": "action_approval", "state": "pending", "version": 1}
+	answered := map[string]any{"attention_id": otherID, "task_id": taskID, "kind": "question", "state": "decided", "version": 3}
+	recorded := []any{map[string]any{"id": otherID, "kind": "answer", "content": map[string]any{"answers": map[string][]string{"scope": {"unit"}}}}}
+	for name, c := range map[string]struct {
+		state     string
+		open      []any
+		history   []any
+		prompts   int
+		accepted  bool
+		decisions int
+	}{
+		"single question":          {state: "waiting_input", open: []any{question}, prompts: 1, accepted: true, decisions: 1},
+		"question beside approval": {state: "waiting_input", open: []any{approval, question}, prompts: 1, accepted: true, decisions: 1},
+		"retry of recorded answer": {state: "running", history: recorded, accepted: true},
+		"retry before consumption": {state: "waiting_input", open: []any{answered}, history: recorded, accepted: true},
+		"approval only":            {state: "waiting_input", open: []any{approval}},
+		"result awaiting review":   {state: "ready_for_review"},
+		"two questions":            {state: "waiting_input", open: []any{question, question}},
+		"two prompts":              {state: "waiting_input", open: []any{question}, prompts: 2},
+		"other recorded answer":    {state: "running", history: []any{map[string]any{"id": otherID, "kind": "answer", "content": map[string]any{"answers": map[string][]string{"scope": {"all"}}}}}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var decisions int
+			h := newTestSurface(t, func(w http.ResponseWriter, r *http.Request) {
+				switch r.Method + " " + r.URL.Path {
+				case "GET " + api + "/agents/" + agentID:
+					upstreamAgent(w, "Reviewer", "active", 1)
+				case "GET " + api + "/tasks/" + taskID:
+					writeJSON(w, map[string]any{"task": map[string]any{"task_id": taskID, "tenant_id": tenantID, "agent": map[string]string{"agent_id": agentID},
+						"state": c.state, "updated_at": time.Now(), "version": 2}, "open_attention": c.open, "history": c.history})
+				case "GET " + api + "/attention/" + otherID + "/question":
+					prompts := []map[string]string{{"id": "scope", "text": "Which tests?"}, {"id": "when", "text": "When?"}}
+					writeJSON(w, map[string]any{"attention_version": 2, "question": map[string]any{"prompts": prompts[:c.prompts]}})
+				case "POST " + api + "/attention/" + otherID + "/decisions":
+					var got struct {
+						Kind   string              `json:"kind"`
+						Answer map[string][]string `json:"answer"`
+						Digest string              `json:"answer_digest"`
+					}
+					if json.NewDecoder(r.Body).Decode(&got) != nil || got.Kind != "answer" || got.Digest != answerDigest(map[string][]string{"scope": {"unit"}}) ||
+						len(got.Answer["scope"]) != 1 || r.Header.Get("If-Match") != `"2"` || r.Header.Get("Idempotency-Key") == "" {
+						t.Errorf("invalid answer command: %+v", got)
+					}
+					decisions++
+					w.WriteHeader(http.StatusCreated)
+					writeJSON(w, struct{}{})
+				default:
+					if r.Method != http.MethodGet {
+						t.Errorf("unexpected command %s %s", r.Method, r.URL.Path)
+					}
+					http.NotFound(w, r)
+				}
+			})
+			body := fmt.Sprintf(`{"jsonrpc":"2.0","id":1,"method":"SendMessage","params":{"message":{"messageId":"text","taskId":%q,"role":"ROLE_USER","parts":[{"text":"unit"}]},"configuration":{"returnImmediately":true}}}`, taskID)
+			got := request(h, "POST", path+"/rpc", "owner", "1.0", body).Body.String()
+			if accepted := !strings.Contains(got, `"error":`); accepted != c.accepted || decisions != c.decisions {
+				t.Fatalf("accepted = %t, decisions = %d: %s", accepted, decisions, got)
+			}
+		})
+	}
+}

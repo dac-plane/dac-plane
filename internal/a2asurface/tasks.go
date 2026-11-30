@@ -39,6 +39,9 @@ type revisionView struct {
 	} `json:"revision"`
 }
 
+// maxHistory is the most interactions one task read returns.
+const maxHistory = 10
+
 func (h *handler) readTask(ctx context.Context, e endpoint, id string) (taskView, string, int) {
 	return h.readTaskWithHistory(ctx, e, id, 0)
 }
@@ -47,7 +50,6 @@ func (h *handler) readTaskWithHistory(ctx context.Context, e endpoint, id string
 	var view taskView
 	path := "/tasks/" + id
 	if historyLength > 0 {
-		const maxHistory = 10
 		historyLength = min(historyLength, maxHistory)
 		path += "?history_limit=" + strconv.Itoa(historyLength)
 	}

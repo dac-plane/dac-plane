@@ -17,6 +17,7 @@ type attentionRecord struct {
 	ID           string `json:"attention_id"`
 	Task         string `json:"task_id"`
 	Kind         string `json:"kind"`
+	State        string `json:"state"`
 	ActionDigest string `json:"action_digest"`
 	Version      uint64 `json:"version"`
 }
@@ -81,7 +82,18 @@ func (h *handler) interactiveTask(ctx context.Context, e endpoint, v taskView) a
 }
 
 func (h *handler) continueTask(w http.ResponseWriter, r *http.Request, e endpoint, rpcID json.RawMessage, id string, message incomingMessage) bool {
-	v, _, status := h.readTask(r.Context(), e, id)
+	if len(message.Parts) != 1 {
+		writeRPCError(w, rpcID, -32602, "A follow-up requires one text answer or structured action")
+		return false
+	}
+	part := message.Parts[0]
+	text := part.Text != nil && part.Data == nil && part.Raw == nil && part.URL == nil
+	history := 0
+	if text {
+		// A retried text answer is recognised from the recorded interactions.
+		history = maxHistory
+	}
+	v, _, status := h.readTaskWithHistory(r.Context(), e, id, history)
 	if status != http.StatusOK {
 		writeTaskError(w, rpcID, status)
 		return false
@@ -90,9 +102,8 @@ func (h *handler) continueTask(w http.ResponseWriter, r *http.Request, e endpoin
 		writeRPCError(w, rpcID, -32602, "Task and context identifiers do not match")
 		return false
 	}
-	if len(message.Parts) != 1 {
-		writeRPCError(w, rpcID, -32602, "A follow-up requires one structured action")
-		return false
+	if text {
+		return h.answerInText(w, r, e, rpcID, v, message.ID, *part.Text)
 	}
 	var action struct {
 		Action           string              `json:"action"`
@@ -104,7 +115,6 @@ func (h *handler) continueTask(w http.ResponseWriter, r *http.Request, e endpoin
 		RevisionID       string              `json:"revisionId"`
 		TaskVersion      uint64              `json:"taskVersion"`
 	}
-	part := message.Parts[0]
 	if json.Unmarshal(part.Data, &action) != nil || part.Text != nil || part.Raw != nil || part.URL != nil {
 		writeRPCError(w, rpcID, -32602, "Invalid structured action")
 		return false
@@ -164,6 +174,78 @@ func (h *handler) continueTask(w http.ResponseWriter, r *http.Request, e endpoin
 		return false
 	}
 	return true
+}
+
+// answerInText records text as the answer to the task's single open question
+// (ADR-0030). Approvals and reviews take their structured action only, so text
+// never grants permission or accepts a result.
+func (h *handler) answerInText(w http.ResponseWriter, r *http.Request, e endpoint, rpcID json.RawMessage, v taskView, messageID, text string) bool {
+	var questions []attentionRecord
+	for _, a := range v.Attention {
+		// An answered question stays listed until the runtime consumes it.
+		if a.Kind == "question" && a.State == "pending" && a.Task == v.Task.ID && validID(a.ID) {
+			questions = append(questions, a)
+		}
+	}
+	if len(questions) == 0 && lastAnswerIs(v, text) {
+		// The answer is already recorded, so a retry changes nothing.
+		return true
+	}
+	if len(questions) != 1 {
+		writeRPCError(w, rpcID, -32602, "A text reply answers a task's single open question; send a structured action")
+		return false
+	}
+	var read struct {
+		Question struct {
+			Prompts []struct {
+				ID string `json:"id"`
+			} `json:"prompts"`
+		} `json:"question"`
+	}
+	if status := h.readSurface(r.Context(), e, "/attention/"+questions[0].ID+"/question", &read); status != http.StatusOK {
+		writeTaskError(w, rpcID, status)
+		return false
+	}
+	if len(read.Question.Prompts) != 1 {
+		writeRPCError(w, rpcID, -32602, "This question has several prompts; send a structured answer")
+		return false
+	}
+	answers := map[string][]string{read.Question.Prompts[0].ID: {text}}
+	digest := answerDigest(answers)
+	if digest == "" {
+		writeRPCError(w, rpcID, -32602, "Invalid answer text")
+		return false
+	}
+	// The key comes from the task and message, so the Surface API refuses a
+	// reused message identifier on a later question.
+	var result json.RawMessage
+	status, _ := h.callSurface(r.Context(), e, http.MethodPost, "/attention/"+questions[0].ID+"/decisions",
+		map[string]any{"kind": "answer", "answer": answers, "answer_digest": digest},
+		commandKey("reply-"+v.Task.ID, e, messageID), versionTag(questions[0].Version), &result)
+	if status != http.StatusCreated {
+		writeCommandError(w, rpcID, status)
+		return false
+	}
+	return true
+}
+
+// lastAnswerIs reports whether the task's latest recorded answer is text alone.
+func lastAnswerIs(v taskView, text string) bool {
+	for i := len(v.History) - 1; i >= 0; i-- {
+		if v.History[i].Kind != "answer" {
+			continue
+		}
+		var recorded struct {
+			Answers map[string][]string `json:"answers"`
+		}
+		if json.Unmarshal(v.History[i].Content, &recorded) != nil || len(recorded.Answers) != 1 {
+			return false
+		}
+		for _, answer := range recorded.Answers {
+			return len(answer) == 1 && answer[0] == text
+		}
+	}
+	return false
 }
 
 func versionTag(version uint64) string { return "\"" + strconv.FormatUint(version, 10) + "\"" }

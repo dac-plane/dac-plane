@@ -234,9 +234,8 @@ func TestA2ASendsAndAnswersASimulatorQuestion(t *testing.T) {
 	a := awaiting.OpenAttention[0]
 	reply := map[string]any{
 		"message": map[string]any{"messageId": "a2a-test-answer", "taskId": task.String(), "contextId": task.String(), "role": "ROLE_USER",
-			"parts": []map[string]any{{"data": map[string]any{
-				"action": "answer", "attentionId": a.ID.String(), "attentionVersion": a.Version, "answers": map[string][]string{"scope": {"Unit tests"}},
-			}}},
+			// A plain A2A client answers the single open question with text.
+			"parts": []map[string]string{{"text": "Unit tests"}},
 		},
 		"configuration": map[string]bool{"returnImmediately": true},
 	}
