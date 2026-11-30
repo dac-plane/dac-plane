@@ -12,25 +12,24 @@ import (
 
 func (h *handler) subscribe(w http.ResponseWriter, r *http.Request, e endpoint, call rpcRequest) {
 	id, ok := taskParam(w, call)
-	if ok && h.acquireTaskWait(w) {
-		defer h.releaseTaskWait()
+	if ok && h.acquireTaskWait(w, e.tenant) {
+		defer h.releaseTaskWait(e.tenant)
 		h.streamTask(w, r, e, call.ID, id, true, 0)
 	}
 }
 
-// A shared limit bounds upstream polling across streams and blocking sends.
-func (h *handler) acquireTaskWait(w http.ResponseWriter) bool {
-	select {
-	case h.waitSlots <- struct{}{}:
-		return true
-	default:
+// The shared pool bounds upstream polling across streams and blocking sends,
+// and caps any one tenant's share so it cannot starve the others.
+func (h *handler) acquireTaskWait(w http.ResponseWriter, tenant string) bool {
+	if !h.pool.tryAcquire(tenant) {
 		w.Header().Set("Retry-After", "1")
 		httpFailure(w, http.StatusTooManyRequests)
 		return false
 	}
+	return true
 }
 
-func (h *handler) releaseTaskWait() { <-h.waitSlots }
+func (h *handler) releaseTaskWait(tenant string) { h.pool.release(tenant) }
 
 func interrupted(state string) bool {
 	switch state {
@@ -106,10 +105,8 @@ func (h *handler) waitTask(w http.ResponseWriter, r *http.Request, e endpoint, i
 	if !interrupted(view.Task.State) {
 		h.followTask(ctx, e, task, "", historyLength, func(v taskView, _ string) bool { view = v; return !interrupted(v.Task.State) })
 	}
-	if !interrupted(view.Task.State) {
-		writeRPCError(w, id, -32603, "Task is still running; retry or subscribe")
-		return
-	}
+	// Return the latest snapshot even when the task is still running, so the
+	// caller keeps a task reference to poll or subscribe to.
 	writeJSON(w, rpcResponse{Version: "2.0", ID: id, Result: map[string]any{"task": h.interactiveTask(r.Context(), e, view)}})
 }
 

@@ -169,10 +169,10 @@ func (h *handler) sendMessage(w http.ResponseWriter, r *http.Request, e endpoint
 		return
 	}
 	if call.Method == "SendStreamingMessage" || !args.Configuration.ReturnImmediately {
-		if !h.acquireTaskWait(w) {
+		if !h.acquireTaskWait(w, e.tenant) {
 			return
 		}
-		defer h.releaseTaskWait()
+		defer h.releaseTaskWait(e.tenant)
 	}
 	id := args.Message.Task
 	if args.Message.Context != "" && !validID(args.Message.Context) {

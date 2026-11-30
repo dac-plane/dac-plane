@@ -21,6 +21,17 @@ const (
 	agentRoute   = "/a2a/v1/tenants/{tenant}/agents/{agent}"
 	version      = "1.0"
 	maxTaskWaits = 32
+	// perTenantWaits caps how many upstream-streaming and blocking-send slots a
+	// single tenant may hold, so one tenant cannot exhaust the shared pool and
+	// 429 every other tenant (the process-wide cap stays maxTaskWaits).
+	perTenantWaits = maxTaskWaits / 4
+	// rateLimit and rateWindow bound how many requests one client may send per
+	// window, so a junk-bearer flood cannot drive unbounded upstream work.
+	rateLimit  = 30
+	rateWindow = time.Second
+	// authCacheTTL is how long a refused bearer is remembered locally before
+	// it is offered to the Surface API again.
+	authCacheTTL = 30 * time.Second
 )
 
 // New serves tenant-scoped A2A discovery and RPC using only the configured Surface API.
@@ -35,7 +46,9 @@ func New(publicOrigin, surfaceOrigin string, transport http.RoundTripper) (http.
 	}
 	h := &handler{
 		public: public, surface: surface,
-		waitSlots: make(chan struct{}, maxTaskWaits),
+		pool:   newWaitPool(maxTaskWaits, perTenantWaits),
+		limits: newRateLimiter(rateLimit, rateWindow),
+		auth:   newAuthCache(authCacheTTL),
 		client: &http.Client{
 			Transport:     transport,
 			Timeout:       10 * time.Second,
@@ -46,7 +59,14 @@ func New(publicOrigin, surfaceOrigin string, transport http.RoundTripper) (http.
 	mux.HandleFunc("GET "+agentRoute+"/.well-known/agent-card.json", h.card)
 	mux.HandleFunc("POST "+agentRoute+"/rpc", h.rpc)
 	mux.HandleFunc("GET "+agentRoute+"/tasks/{task}/artifacts/{artifact}", h.artifact)
-	return mux, nil
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !h.limits.allow(clientKey(r), time.Now()) {
+			w.Header().Set("Retry-After", "1")
+			httpFailure(w, http.StatusTooManyRequests)
+			return
+		}
+		mux.ServeHTTP(w, r)
+	}), nil
 }
 
 func origin(raw string) (url.URL, error) {
@@ -61,7 +81,9 @@ func origin(raw string) (url.URL, error) {
 type handler struct {
 	public, surface url.URL
 	client          *http.Client
-	waitSlots       chan struct{}
+	pool            *waitPool
+	limits          *rateLimiter
+	auth            *authCache
 }
 
 // Agent data is projected from the published Surface API fields. In particular,
@@ -94,7 +116,17 @@ func (h *handler) activeAgent(r *http.Request) (endpoint, agentRecord, int) {
 	if !validID(e.tenant) || !validID(e.agent) {
 		return e, agent, http.StatusNotFound
 	}
+	key := authKey(e.tenant, e.agent, fields[1])
+	now := time.Now()
+	if cached := h.auth.get(key, now); cached != 0 {
+		return e, agent, cached
+	}
 	status := h.readSurface(r.Context(), e, "/agents/"+e.agent, &agent)
+	if status >= 400 && status < 500 {
+		// A refused bearer is remembered briefly so a repeating bad token is
+		// answered locally instead of replayed to the Surface API on every call.
+		h.auth.put(key, status, now)
+	}
 	if status != http.StatusOK {
 		return e, agent, status
 	}

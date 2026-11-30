@@ -16,19 +16,47 @@ import (
 )
 
 func TestTaskWaitLimit(t *testing.T) {
-	h := &handler{waitSlots: make(chan struct{}, 1)}
-	if !h.acquireTaskWait(httptest.NewRecorder()) {
+	h := &handler{pool: newWaitPool(1, 1)}
+	if !h.acquireTaskWait(httptest.NewRecorder(), "t-1") {
 		t.Fatal("available slot was refused")
 	}
 	w := httptest.NewRecorder()
-	if h.acquireTaskWait(w) || w.Code != http.StatusTooManyRequests || w.Header().Get("Retry-After") != "1" {
+	if h.acquireTaskWait(w, "t-1") || w.Code != http.StatusTooManyRequests || w.Header().Get("Retry-After") != "1" {
 		t.Fatalf("overflow response: %d %v", w.Code, w.Header())
 	}
-	h.releaseTaskWait()
-	if !h.acquireTaskWait(httptest.NewRecorder()) {
+	h.releaseTaskWait("t-1")
+	if !h.acquireTaskWait(httptest.NewRecorder(), "t-1") {
 		t.Fatal("released slot was not reused")
 	}
-	h.releaseTaskWait()
+	h.releaseTaskWait("t-1")
+}
+
+// A tenant capped at its fair share cannot hold every slot and starve the
+// other tenants: once it reaches its share its further requests are refused
+// even while the process-wide pool still has capacity.
+func TestTaskWaitIsPartitionedPerTenant(t *testing.T) {
+	h := &handler{pool: newWaitPool(8, 2)}
+	for i := 0; i < 2; i++ {
+		if !h.acquireTaskWait(httptest.NewRecorder(), "t-a") {
+			t.Fatalf("tenant a slot %d was refused below its share", i)
+		}
+	}
+	w := httptest.NewRecorder()
+	if h.acquireTaskWait(w, "t-a") || w.Code != http.StatusTooManyRequests {
+		t.Fatalf("tenant a over its share = %d, want 429", w.Code)
+	}
+	// Tenant b is unaffected: the process pool still has room.
+	if !h.acquireTaskWait(httptest.NewRecorder(), "t-b") {
+		t.Fatal("tenant b was starved by tenant a's share")
+	}
+	for i := 0; i < 2; i++ {
+		h.releaseTaskWait("t-a")
+	}
+	h.releaseTaskWait("t-b")
+	if !h.acquireTaskWait(httptest.NewRecorder(), "t-a") {
+		t.Fatal("released tenant a slot was not reused")
+	}
+	h.releaseTaskWait("t-a")
 }
 
 func TestWorkLifecycleUsesSurfaceAPI(t *testing.T) {
