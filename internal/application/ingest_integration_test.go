@@ -369,6 +369,35 @@ func TestEventFailedEnvironmentFailsTheAttempt(t *testing.T) {
 	}
 }
 
+func TestEventFailedEnvironmentHeldUntilFailedSchemaMigrates(t *testing.T) {
+	t.Parallel()
+	// During a binary-first rollout (ADR-0011) the new adapter binary may run
+	// against a database still at schema 22, whose CHECK constraint does not
+	// admit a 'failed' observation. Ingestion must refuse the report with
+	// ErrSchemaUnavailable (holding the operation until migration 00023 runs)
+	// rather than hit the constraint, so the attempt does not start failing
+	// against a schema that cannot record the outcome.
+	f := newFixtureAtVersion(t, lifecycle.HarnessLive, 22)
+	s := f.submit(t, f.submitCommand("n-1"))
+	if _, attempt := f.states(t, s); attempt != lifecycle.AttemptProvisioning {
+		t.Fatalf("attempt = %s, want provisioning before the environment is observed", attempt)
+	}
+	event := f.environmentEvent(s, s.Attempt.EnvironmentOperation, simulator.RowsFrame(false,
+		row(1, contracts.EntryEnvironmentObserved, contracts.EnvironmentObserved{
+			ResourceRef: "box-1", State: lifecycle.RunFailed, Sequence: 1, ObservedAt: f.at,
+		}),
+	))
+	_, err := application.Ingest(f.ctx, f.pool, contracts.Peer{Tenant: f.tenant, Provider: f.environmentProvider}, event, f.at)
+	if !errors.Is(err, store.ErrSchemaUnavailable) {
+		t.Fatalf("Ingest() error = %v, want ErrSchemaUnavailable at schema 22", err)
+	}
+	// Nothing is written and the attempt stays provisioning: the operation is
+	// held until the migration that adds the 'failed' state runs.
+	if task, attempt := f.states(t, s); attempt != lifecycle.AttemptProvisioning || task == lifecycle.TaskFailed {
+		t.Fatalf("states = %s/%s, want attempt held in provisioning (not failed) while the failed observation is refused", task, attempt)
+	}
+}
+
 func TestEventRehydrationReplaysWithoutRepeating(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t, lifecycle.HarnessLive)

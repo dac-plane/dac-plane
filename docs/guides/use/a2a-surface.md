@@ -81,8 +81,13 @@ History comes from task records. It includes the original objective, recorded qu
 approval decisions, and review dispositions. The brief keeps the original `messageId` when the
 submission recorded it. Earlier briefs and other entries use their record IDs. Runtime
 transcripts, original wire envelopes, and connector proposal inputs are outside the history.
-Each surface process allows up to 32 concurrent streams and blocking sends. At capacity it returns
-HTTP 429 with `Retry-After`. Use the same message ID when retrying a send.
+Each surface process allows up to 32 concurrent streams and blocking sends, capped at 8 slots per
+tenant so one tenant cannot exhaust the shared pool and 429 every other tenant. Each client is
+limited to 30 requests per second per surface process, keyed on the peer IP address (the peer the
+surface terminates TLS with). Callers that share an IP address, such as behind one NAT, share the
+30-request budget even over separate TLS connections. When either limit is reached the surface
+returns HTTP 429 with `Retry-After`; wait for the retry interval before sending again. Use the same
+message ID when retrying a send.
 
 An input request carries a structured action and the versions it references. Send one data part with the
 same task and context IDs and a new stable message ID:
