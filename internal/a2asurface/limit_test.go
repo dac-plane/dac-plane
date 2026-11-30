@@ -9,8 +9,11 @@ import (
 func TestRateLimiterBurstsThenRefuses(t *testing.T) {
 	l := newRateLimiter(2, time.Hour)
 	now := time.Unix(1_700_000_000, 0)
-	if !l.allow("client", now) || !l.allow("client", now) {
-		t.Fatal("fixed window did not accept up to its limit")
+	if !l.allow("client", now) {
+		t.Fatal("fixed window did not accept its first request")
+	}
+	if !l.allow("client", now) {
+		t.Fatal("fixed window did not accept its second request")
 	}
 	if l.allow("client", now) {
 		t.Fatal("fixed window accepted a request beyond its limit")
