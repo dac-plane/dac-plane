@@ -86,6 +86,13 @@ Kubernetes adapter each have an independent end-to-end gate.
    deletion. Verify suspend and resume preserve the record and card URL. Run one live delegation
    with dac-plane and the existing provisioner both configured.
 
+The Rust provisioner now probes the authenticated card and a read-only A2A 1.0 RPC at the exact
+origin and paths from the trusted binding. This establishes reachability without admitting work.
+The native driver fetches the card again on each operation, so it needs the same route check before
+forwarding the bound credential. Its best-effort recovery looks up the task by the original client
+message ID. The A2A history projection uses lifecycle record IDs. Retrying the same initial
+message is idempotent. Recovery by original ID is a separate acceptance case for the native driver.
+
 ## First checkpoint evidence
 
 The [Rust provisioning crate](../examples/another-agentic-system/README.md) ships in PR #193.

@@ -2,7 +2,9 @@
 
 use std::{env, fs, time::Duration};
 
-use orch_provisioner_dac_plane::{AgentClient, AgentState, Error, Profile};
+use orch_provisioner_dac_plane::{
+    A2aDiscovery, AgentClient, AgentState, DiscoveryError, Error, Profile,
+};
 use reqwest::{Certificate, StatusCode, Url};
 use secrecy::SecretString;
 use uuid::Uuid;
@@ -63,13 +65,43 @@ async fn provision_agent_record() -> Result<(), Box<dyn std::error::Error>> {
     let current = session.read(agent).await?;
     assert_eq!(current.etag, created.etag);
     assert_eq!(current.card_url, created.card_url);
-    if let Ok(card_origin) = env::var("DAC_187_A2A_ORIGIN") {
+    let discovery = if let Ok(card_origin) = env::var("DAC_187_A2A_ORIGIN") {
         let expected = Url::parse(&format!(
             "{}/a2a/v1/tenants/{tenant}/agents/{agent}/.well-known/agent-card.json",
             card_origin.trim_end_matches('/')
         ))?;
         assert_eq!(created.card_url.as_ref(), Some(&expected));
-    }
+        if let Ok(path) = env::var("DAC_187_A2A_CA") {
+            let gateway_ca = Certificate::from_pem(&fs::read(path)?)?;
+            let probe = A2aDiscovery::new(
+                Url::parse(&card_origin)?,
+                Duration::from_secs(10),
+                Some(gateway_ca),
+            )?;
+            let route = probe.verify(tenant, agent, &current, &token).await?;
+            assert_eq!(route.card_url, expected);
+            assert!(
+                route
+                    .rpc_url
+                    .path()
+                    .ends_with(&format!("/agents/{agent}/rpc"))
+            );
+            assert!(matches!(
+                probe.verify(other_tenant, agent, &current, &token).await,
+                Err(DiscoveryError::InactiveBinding)
+            ));
+            let invalid = SecretString::from("invalid.test.bearer");
+            assert!(matches!(
+                probe.verify(tenant, agent, &current, &invalid).await,
+                Err(DiscoveryError::HttpStatus(StatusCode::UNAUTHORIZED))
+            ));
+            Some(probe)
+        } else {
+            None
+        }
+    } else {
+        None
+    };
 
     profile.instructions = "Use a numbered list.".into();
     assert!(matches!(
@@ -124,6 +156,16 @@ async fn provision_agent_record() -> Result<(), Box<dyn std::error::Error>> {
     assert_eq!(retired.state, AgentState::Retired);
     assert!(retired.card_url.is_none());
     assert_eq!(retired.revision.revision, 2);
+    if let Some(probe) = discovery {
+        assert!(matches!(
+            probe.verify(tenant, agent, &revised, &token).await,
+            Err(DiscoveryError::HttpStatus(StatusCode::NOT_FOUND))
+        ));
+        assert!(matches!(
+            probe.verify(tenant, agent, &retired, &token).await,
+            Err(DiscoveryError::InactiveBinding)
+        ));
+    }
     assert_eq!(session.read(agent).await?.state, AgentState::Retired);
     assert_eq!(
         session

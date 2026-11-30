@@ -1,5 +1,9 @@
 //! Agent record provisioning through dac-plane's public Surface API v1.
 
+mod discovery;
+
+pub use discovery::{A2aDiscovery, A2aRoute, DiscoveryError};
+
 use std::time::Duration;
 
 use reqwest::header::{CONTENT_TYPE, ETAG, HeaderValue, IF_MATCH, LINK};
@@ -107,14 +111,7 @@ impl AgentClient {
         timeout: Duration,
         ca: Option<Certificate>,
     ) -> Result<Self, Error> {
-        if origin.scheme() != "https"
-            || origin.path() != "/"
-            || origin.host_str().is_none()
-            || !origin.username().is_empty()
-            || origin.password().is_some()
-            || origin.query().is_some()
-            || origin.fragment().is_some()
-        {
+        if !is_https_origin(&origin) {
             return Err(Error::InvalidOrigin);
         }
         let http = Client::builder()
@@ -137,6 +134,16 @@ impl AgentClient {
             token,
         }
     }
+}
+
+fn is_https_origin(url: &Url) -> bool {
+    url.scheme() == "https"
+        && url.path() == "/"
+        && url.host_str().is_some()
+        && url.username().is_empty()
+        && url.password().is_none()
+        && url.query().is_none()
+        && url.fragment().is_none()
 }
 
 /// Agent record operations authorized by one bearer.
