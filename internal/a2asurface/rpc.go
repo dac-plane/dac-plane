@@ -107,7 +107,7 @@ func (h *handler) getTask(w http.ResponseWriter, r *http.Request, e endpoint, ca
 	var args struct {
 		ID            string `json:"id"`
 		Tenant        string `json:"tenant"`
-		HistoryLength int32  `json:"historyLength"`
+		HistoryLength int    `json:"historyLength"`
 	}
 	if json.Unmarshal(call.Params, &args) != nil || args.ID == "" || args.Tenant != "" || args.HistoryLength < 0 {
 		writeRPCError(w, call.ID, -32602, "Invalid parameters")
@@ -117,7 +117,7 @@ func (h *handler) getTask(w http.ResponseWriter, r *http.Request, e endpoint, ca
 		writeRPCError(w, call.ID, -32001, "Task not found")
 		return
 	}
-	view, _, status := h.readTask(r.Context(), e, args.ID)
+	view, _, status := h.readTaskWithHistory(r.Context(), e, args.ID, args.HistoryLength)
 	if status != http.StatusOK {
 		writeTaskError(w, call.ID, status)
 		return

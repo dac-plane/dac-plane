@@ -68,6 +68,13 @@ message ID and agent scope. The deadline is an absolute timestamp supplied in re
 set by the Surface API to one hour from the original submission. Surface API replay requires the same deadline and
 body. Read task events with the Surface API cursor and re-read on reset.
 
+Project message history from durable task records. An opt-in `history_limit` on the Surface API
+task read returns the original brief, recorded questions and answers, approval decisions, and
+result reviews to the task owner. The A2A surface renders those records as messages with stable
+record identifiers in chronological order. This makes the history available across gateway
+restarts and for earlier tasks with those records. Connector proposal inputs, raw model exchanges
+and client wire envelopes stay outside this projection.
+
 Translate questions, approvals and reviews to input requests carrying a typed action reference.
 Resolve a reply against the current attention or review resource with its ETag and explicit action.
 Use the review disposition and stop confirmations for final status. Serve artifacts from the

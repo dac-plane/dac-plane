@@ -242,6 +242,7 @@ func TestSurfaceSchemasAcceptGoResponses(t *testing.T) {
 	if strings.Contains(string(schematest.Marshal(t, rework)), "secret detail") {
 		t.Fatal("submission body exposes provider error text")
 	}
+	history := []store.TaskInteraction{{ID: task.String(), Kind: "brief", Content: json.RawMessage(`{"objective":"Update the fixture"}`)}}
 	for name, response := range map[string]struct {
 		schema string
 		body   any
@@ -260,6 +261,7 @@ func TestSurfaceSchemasAcceptGoResponses(t *testing.T) {
 		"accepted review":       {"review-result.schema.json", ReviewBody{Review: review}},
 		"full task view":        {"task-view.schema.json", taskBody(application.TaskView{Task: taskRecord, Attempt: &attempt, Revisions: []application.RevisionView{{Revision: revision}}})},
 		"task view":             {"task-view.schema.json", taskBody(application.TaskView{Task: taskRecord})},
+		"task history":          {"task-view.schema.json", taskBody(application.TaskView{Task: taskRecord, History: history})},
 		"legacy task view":      {"task-view.schema.json", taskBody(application.TaskView{Task: legacyTask})},
 		"attention":             {"attention-list.schema.json", AttentionListBody{Attention: []lifecycle.AttentionRequest{}}},
 		"cancel":                {"cancel-result.schema.json", CancelBody{Task: task.String(), State: "cancelling"}},

@@ -69,7 +69,14 @@ Streams end at an input request, a final state, or the connection's two-minute l
 
 `ListTasks` filters by status, context, and status update time. It reports the number of visible matches
 before pagination. Use `includeArtifacts` to request artifact links, with up to 20 tasks per page.
-The surface does not retain a conversation transcript for `historyLength`.
+On `GetTask` and `ListTasks`, set `historyLength` to the number of recent messages to include. On
+`SendMessage` and `SendStreamingMessage`, set it in `configuration`. Zero or an omitted value leaves
+history out. The owner can request up to ten messages per task, in chronological order. List pages
+that include history hold up to ten tasks.
+
+History comes from task records. It includes the original objective, recorded questions and answers,
+approval decisions, and review dispositions. Message identifiers come from those records. Runtime
+transcripts, original wire envelopes, and connector proposal inputs are outside the history.
 Each surface process allows up to 32 concurrent streams and blocking sends. At capacity it returns
 HTTP 429 with `Retry-After`. Use the same message ID when retrying a send.
 

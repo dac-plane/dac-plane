@@ -206,6 +206,7 @@ type TaskBody struct {
 	OpenAttention []lifecycle.AttentionRequest `json:"open_attention"`
 	Challenge     *lifecycle.SpendChallenge    `json:"spend_challenge,omitempty"`
 	Revisions     []RevisionBody               `json:"revisions"`
+	History       []store.TaskInteraction      `json:"history,omitempty"`
 }
 
 // RevisionBody is one result revision and its reviews.
@@ -219,7 +220,7 @@ func revisionBody(v application.RevisionView) RevisionBody {
 }
 
 func taskBody(v application.TaskView) TaskBody {
-	body := TaskBody{Task: v.Task, Attempt: v.Attempt, OpenAttention: nonNil(v.OpenAttention), Challenge: v.Challenge, Revisions: []RevisionBody{}}
+	body := TaskBody{Task: v.Task, Attempt: v.Attempt, OpenAttention: nonNil(v.OpenAttention), Challenge: v.Challenge, Revisions: []RevisionBody{}, History: v.History}
 	for _, revision := range v.Revisions {
 		body.Revisions = append(body.Revisions, revisionBody(revision))
 	}

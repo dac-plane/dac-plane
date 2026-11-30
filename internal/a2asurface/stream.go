@@ -14,7 +14,7 @@ func (h *handler) subscribe(w http.ResponseWriter, r *http.Request, e endpoint, 
 	id, ok := taskParam(w, call)
 	if ok && h.acquireTaskWait(w) {
 		defer h.releaseTaskWait()
-		h.streamTask(w, r, e, call.ID, id, true)
+		h.streamTask(w, r, e, call.ID, id, true, 0)
 	}
 }
 
@@ -45,8 +45,8 @@ func terminal(state string) bool {
 	return interrupted(state) && state != "waiting_input" && state != "ready_for_review"
 }
 
-func (h *handler) streamTask(w http.ResponseWriter, r *http.Request, e endpoint, id json.RawMessage, task string, subscribe bool) {
-	v, _, status := h.readTask(r.Context(), e, task)
+func (h *handler) streamTask(w http.ResponseWriter, r *http.Request, e endpoint, id json.RawMessage, task string, subscribe bool, historyLength int) {
+	v, _, status := h.readTaskWithHistory(r.Context(), e, task, historyLength)
 	if status != http.StatusOK {
 		writeTaskError(w, id, status)
 		return
@@ -70,7 +70,7 @@ func (h *handler) streamTask(w http.ResponseWriter, r *http.Request, e endpoint,
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Minute)
 	defer cancel()
-	h.followTask(ctx, e, task, r.Header.Get("Last-Event-ID"), func(v taskView, cursor string) bool {
+	h.followTask(ctx, e, task, r.Header.Get("Last-Event-ID"), 0, func(v taskView, cursor string) bool {
 		next := h.interactiveTask(ctx, e, v)
 		_ = rc.SetWriteDeadline(time.Now().Add(10 * time.Second))
 		for _, artifact := range next.Artifacts {
@@ -95,16 +95,16 @@ func (h *handler) streamTask(w http.ResponseWriter, r *http.Request, e endpoint,
 	})
 }
 
-func (h *handler) waitTask(w http.ResponseWriter, r *http.Request, e endpoint, id json.RawMessage, task string) {
+func (h *handler) waitTask(w http.ResponseWriter, r *http.Request, e endpoint, id json.RawMessage, task string, historyLength int) {
 	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
 	defer cancel()
-	view, _, status := h.readTask(ctx, e, task)
+	view, _, status := h.readTaskWithHistory(ctx, e, task, historyLength)
 	if status != http.StatusOK {
 		writeTaskError(w, id, status)
 		return
 	}
 	if !interrupted(view.Task.State) {
-		h.followTask(ctx, e, task, "", func(v taskView, _ string) bool { view = v; return !interrupted(v.Task.State) })
+		h.followTask(ctx, e, task, "", historyLength, func(v taskView, _ string) bool { view = v; return !interrupted(v.Task.State) })
 	}
 	if !interrupted(view.Task.State) {
 		writeRPCError(w, id, -32603, "Task is still running; retry or subscribe")
@@ -113,7 +113,7 @@ func (h *handler) waitTask(w http.ResponseWriter, r *http.Request, e endpoint, i
 	writeJSON(w, rpcResponse{Version: "2.0", ID: id, Result: map[string]any{"task": h.interactiveTask(r.Context(), e, view)}})
 }
 
-func (h *handler) followTask(ctx context.Context, e endpoint, task, cursor string, emit func(taskView, string) bool) {
+func (h *handler) followTask(ctx context.Context, e endpoint, task, cursor string, historyLength int, emit func(taskView, string) bool) {
 	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()
 	for {
@@ -138,7 +138,7 @@ func (h *handler) followTask(ctx context.Context, e endpoint, task, cursor strin
 		if !page.Reset && len(page.Events) == 0 {
 			continue
 		}
-		v, _, status := h.readTask(ctx, e, task)
+		v, _, status := h.readTaskWithHistory(ctx, e, task, historyLength)
 		if status != http.StatusOK || !emit(v, cursor) {
 			return
 		}

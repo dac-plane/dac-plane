@@ -112,18 +112,25 @@ func TestA2ASendsAndAnswersASimulatorQuestion(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := newSurfaceWith(t, httpapi.Options{ArtifactStores: download, ArtifactDownloads: fetcher})
+	owner := mustID[ids.Principal](t)
+	s := newSurfaceWithOwner(t, httpapi.Options{ArtifactStores: download, ArtifactDownloads: fetcher,
+		ProvisionerPrincipals: []ids.PrincipalID{owner}}, owner)
 	s.registerRuntime(t)
 	upstream := httptest.NewTLSServer(s.server.Config.Handler)
 	defer upstream.Close()
-	server := httptest.NewUnstartedServer(nil)
-	defer server.Close()
-	h, err := a2asurface.New("https://"+server.Listener.Addr().String(), upstream.URL, upstream.Client().Transport)
-	if err != nil {
-		t.Fatal(err)
+	newGateway := func() *httptest.Server {
+		t.Helper()
+		server := httptest.NewUnstartedServer(nil)
+		t.Cleanup(server.Close)
+		h, err := a2asurface.New("https://"+server.Listener.Addr().String(), upstream.URL, upstream.Client().Transport)
+		if err != nil {
+			t.Fatal(err)
+		}
+		server.Config.Handler = h
+		server.StartTLS()
+		return server
 	}
-	server.Config.Handler = h
-	server.StartTLS()
+	server := newGateway()
 	agent := decodeInto[lifecycle.Agent](t, s.do(t, call{method: "POST", path: "/agents", as: "owner", key: "a2a-agent", body: s.agentBody("Reviewer")}), http.StatusCreated)
 	token := s.token(t, "owner")
 	endpoint := server.URL + "/a2a/v1/tenants/" + s.tenant.String() + "/agents/" + agent.ID.String() + "/rpc"
@@ -160,16 +167,18 @@ func TestA2ASendsAndAnswersASimulatorQuestion(t *testing.T) {
 	}
 	send := map[string]any{
 		"message":       map[string]any{"messageId": "a2a-test-start", "role": "ROLE_USER", "parts": []map[string]string{{"text": "Review the work"}}},
-		"configuration": map[string]bool{"returnImmediately": true},
+		"configuration": map[string]any{"returnImmediately": true, "historyLength": 1},
 	}
 	var result struct {
 		Result struct {
 			Task struct {
-				ID ids.TaskID `json:"id"`
+				ID      ids.TaskID        `json:"id"`
+				History []json.RawMessage `json:"history"`
 			} `json:"task"`
 		} `json:"result"`
 	}
-	if err := json.Unmarshal(rpc("SendMessage", send), &result); err != nil || result.Result.Task.ID.IsZero() {
+	if err := json.Unmarshal(rpc("SendMessage", send), &result); err != nil || result.Result.Task.ID.IsZero() ||
+		len(result.Result.Task.History) != 1 || !bytes.Contains(result.Result.Task.History[0], []byte("Review the work")) {
 		t.Fatalf("submitted task: %v", err)
 	}
 	task := result.Result.Task.ID
@@ -216,11 +225,12 @@ func TestA2ASendsAndAnswersASimulatorQuestion(t *testing.T) {
 	if err != nil || !bytes.Contains(stream, []byte("Which tests should run?")) || !bytes.Contains(stream, []byte("TASK_STATE_INPUT_REQUIRED")) || !bytes.Contains(stream, []byte(`"statusUpdate"`)) {
 		t.Fatalf("stream did not carry question: %s (%v)", stream, err)
 	}
-	list := decodeInto[httpapi.AttentionListBody](t, s.do(t, call{method: "GET", path: "/attention", as: "owner"}), 200)
-	if len(list.Attention) != 1 {
-		t.Fatalf("expected one attention request, got %d", len(list.Attention))
+	taskPath := "/tasks/" + task.String()
+	awaiting := decodeInto[httpapi.TaskBody](t, s.do(t, call{method: "GET", path: taskPath, as: "owner"}), 200)
+	if len(awaiting.OpenAttention) != 1 {
+		t.Fatalf("expected one attention request, got %d", len(awaiting.OpenAttention))
 	}
-	a := list.Attention[0]
+	a := awaiting.OpenAttention[0]
 	reply := map[string]any{
 		"message": map[string]any{"messageId": "a2a-test-answer", "taskId": task.String(), "contextId": task.String(), "role": "ROLE_USER",
 			"parts": []map[string]any{{"data": map[string]any{
@@ -302,6 +312,54 @@ func TestA2ASendsAndAnswersASimulatorQuestion(t *testing.T) {
 	if got := rpc("SendMessage", reply); !bytes.Contains(got, []byte("TASK_STATE_COMPLETED")) {
 		t.Fatalf("final task = %s", got)
 	}
+	artifactPath := strings.TrimPrefix(artifactURL, server.URL)
+	server.Close()
+	server = newGateway()
+	endpoint = server.URL + "/a2a/v1/tenants/" + s.tenant.String() + "/agents/" + agent.ID.String() + "/rpc"
+	// The new process sees earlier interactions without relying on gateway memory.
+	readHistory := func(limit int) []json.RawMessage {
+		t.Helper()
+		data := rpc("GetTask", map[string]any{"id": task.String(), "historyLength": limit})
+		var body struct {
+			Result struct{ History []json.RawMessage }
+		}
+		if err := json.Unmarshal(data, &body); err != nil {
+			t.Fatal(err)
+		}
+		return body.Result.History
+	}
+	history := readHistory(100)
+	if len(history) != 4 {
+		t.Fatalf("history after question, answer replay, and review = %s", history)
+	}
+	for i, text := range []string{"Review the work", "Which tests should run?", "Unit tests", "accept"} {
+		if !bytes.Contains(history[i], []byte(text)) {
+			t.Fatalf("history message %d = %s, missing %q", i, history[i], text)
+		}
+	}
+	if recent := readHistory(1); len(recent) != 1 || !bytes.Equal(recent[0], history[3]) {
+		t.Fatalf("recent history = %s", recent)
+	}
+	if noHistory := readHistory(0); noHistory != nil {
+		t.Fatalf("zero-length history = %s", noHistory)
+	}
+	reply["configuration"] = map[string]int{"historyLength": 1}
+	if got := rpc("SendMessage", reply); !bytes.Contains(got, history[3]) {
+		t.Fatalf("blocking review replay did not return the latest message: %s", got)
+	}
+	for _, as := range []string{"reader", "other"} {
+		got := s.do(t, call{method: "GET", path: taskPath + "?history_limit=10", as: as})
+		if as == "reader" {
+			got.want(t, http.StatusOK)
+		} else {
+			got.want(t, http.StatusNotFound)
+		}
+		if bytes.Contains(got.body, []byte(`"history"`)) || bytes.Contains(got.body, []byte("Which tests should run?")) ||
+			bytes.Contains(got.body, []byte("Unit tests")) {
+			t.Fatalf("%s read private history: %s", as, got.body)
+		}
+	}
+	artifactURL = server.URL + artifactPath
 
 	send["message"].(map[string]any)["messageId"] = "a2a-second-task"
 	rpc("SendMessage", send)
@@ -320,12 +378,13 @@ func TestA2ASendsAndAnswersASimulatorQuestion(t *testing.T) {
 		}
 		return result.Result
 	}
-	first := listPage(map[string]any{"pageSize": 1})
+	first := listPage(map[string]any{"pageSize": 1, "historyLength": 1})
 	if first.TotalSize != 2 || first.PageSize != 1 || len(first.Tasks) != 1 || first.NextPageToken == "" {
 		t.Fatalf("first task page = %+v", first)
 	}
-	second := listPage(map[string]any{"pageSize": 1, "pageToken": first.NextPageToken})
-	if second.TotalSize != 2 || len(second.Tasks) != 1 || second.NextPageToken != "" || string(second.Tasks[0]["id"]) != `"`+task.String()+`"` || second.Tasks[0]["artifacts"] != nil {
+	second := listPage(map[string]any{"pageSize": 1, "pageToken": first.NextPageToken, "historyLength": 1})
+	if second.TotalSize != 2 || len(second.Tasks) != 1 || second.NextPageToken != "" || string(second.Tasks[0]["id"]) != `"`+task.String()+`"` ||
+		second.Tasks[0]["artifacts"] != nil || !bytes.Contains(second.Tasks[0]["history"], []byte("accept")) {
 		t.Fatalf("second task page = %+v", second)
 	}
 	completed := listPage(map[string]any{"status": "TASK_STATE_COMPLETED", "includeArtifacts": true})
@@ -418,6 +477,10 @@ func TestA2AConnectorProposalApprovalAndDenial(t *testing.T) {
 		}
 		if accepted := rpc("owner", "SendMessage", reply); bytes.Contains(accepted, []byte(`"error"`)) {
 			t.Fatalf("%s failed: %s", tc.decision, accepted)
+		}
+		history := rpc("owner", "GetTask", map[string]any{"id": task, "historyLength": 1})
+		if !bytes.Contains(history, []byte(`"decision":"`+tc.decision+`"`)) || bytes.Contains(history, []byte(tc.input)) {
+			t.Fatalf("%s history did not contain the decision alone: %s", tc.decision, history)
 		}
 		resumed, err := application.ResumeConnectorCall(s.ctx, s.pool, s.tenant, sub.Attempt.ID, pending.Operation, input)
 		if tc.decision == "deny" {

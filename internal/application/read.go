@@ -4,8 +4,10 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -23,6 +25,9 @@ import (
 // MaxEventPage bounds one page of events.
 const MaxEventPage = 500
 
+// MaxTaskHistory bounds the message projection and its payload size.
+const MaxTaskHistory = 10
+
 // TaskView is a task as a surface reads it: the task, its current attempt,
 // the attempt's open attention requests and spend challenge, and the task's
 // result revisions with their reviews.
@@ -32,6 +37,7 @@ type TaskView struct {
 	OpenAttention []lifecycle.AttentionRequest
 	Challenge     *lifecycle.SpendChallenge
 	Revisions     []RevisionView
+	History       []store.TaskInteraction
 }
 
 // RevisionView is one result revision and the reviews it received.
@@ -138,6 +144,18 @@ func (r *reader) owner() ids.PrincipalID {
 
 // GetTask returns a task the actor may read.
 func GetTask(ctx context.Context, pool *pgxpool.Pool, actor identity.AuthorizationContext, id ids.TaskID) (TaskView, error) {
+	return getTask(ctx, pool, actor, id, 0)
+}
+
+// GetTaskWithHistory includes up to limit recent interactions for the owner.
+func GetTaskWithHistory(ctx context.Context, pool *pgxpool.Pool, actor identity.AuthorizationContext, id ids.TaskID, limit int) (TaskView, error) {
+	if limit < 1 || limit > MaxTaskHistory {
+		return TaskView{}, fmt.Errorf("%w: history_limit must be between 1 and %d", ErrInvalidCommand, MaxTaskHistory)
+	}
+	return getTask(ctx, pool, actor, id, limit)
+}
+
+func getTask(ctx context.Context, pool *pgxpool.Pool, actor identity.AuthorizationContext, id ids.TaskID, historyLimit int) (TaskView, error) {
 	var view TaskView
 	err := read(ctx, pool, actor, func(r *reader) error {
 		task, err := r.task(ctx, id)
@@ -172,6 +190,20 @@ func GetTask(ctx context.Context, pool *pgxpool.Pool, actor identity.Authorizati
 				return err
 			}
 			view.Revisions = append(view.Revisions, RevisionView{Revision: revision, Reviews: reviews})
+		}
+		if historyLimit > 0 && task.Owner == r.principal.ID {
+			view.History, err = store.ListTaskInteractions(ctx, r.uow, task.Tenant, task.ID, historyLimit)
+			if err != nil {
+				return err
+			}
+			if brief, present := task.Brief(); present && len(view.History) < historyLimit {
+				content, err := json.Marshal(brief)
+				if err != nil {
+					return err
+				}
+				view.History = append(view.History, store.TaskInteraction{ID: task.ID.String(), Kind: "brief", Content: content})
+			}
+			slices.Reverse(view.History)
 		}
 		return nil
 	})

@@ -159,7 +159,7 @@ func (a *API) routes() []route {
 		{"GET " + prefix + "/tasks/{task}/artifacts/{artifact}/content", a.provisionerRoute(a.getArtifactContent)},
 		{"GET " + prefix + "/tasks/{task}/events", a.provisionerRoute(a.taskEvents)},
 		{"GET " + prefix + "/attention", a.authenticated(a.listAttention)},
-		{"GET " + prefix + "/attention/{attention}", a.authenticated(a.getAttention)},
+		{"GET " + prefix + "/attention/{attention}", a.provisionerRoute(a.getAttention)},
 		{"GET " + prefix + "/attention/{attention}/connector-call", a.provisionerRoute(a.getConnectorProposal)},
 		{"GET " + prefix + "/attention/{attention}/question", a.provisionerRoute(a.getQuestion)},
 		{"POST " + prefix + "/attention/{attention}/decisions", a.provisionerRoute(a.decide)},

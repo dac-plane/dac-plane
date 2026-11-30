@@ -30,6 +30,21 @@
       "items": {
         "$ref": "revision-view.schema.json"
       }
+    },
+    "history": {
+      "description": "Recent durable task interactions in chronological order. Available only to the owner on request.",
+      "type": "array",
+      "maxItems": 10,
+      "items": {
+        "type": "object",
+        "required": ["id", "kind", "content"],
+        "additionalProperties": false,
+        "properties": {
+          "id": {"$ref": "../identity/common.schema.json#/$defs/uuidv7"},
+          "kind": {"enum": ["brief", "question", "answer", "approval", "review"]},
+          "content": {"type": "object"}
+        }
+      }
     }
   }
 }

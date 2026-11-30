@@ -175,6 +175,8 @@ func TestRequestsAreRefusedBeforeAnyCommandRuns(t *testing.T) {
 		{"malformed tenant", unitRequest{"GET", "/v1/tenants/not-a-tenant/tasks/" + task, "", auth}, 401},
 		{"another tenant", unitRequest{"GET", "/v1/tenants/" + newID[ids.Tenant](t).String() + "/tasks/" + task, "", auth}, 401},
 		{"malformed task id", unitRequest{"GET", base + "/tasks/nope", "", auth}, 404},
+		{"negative task history limit", unitRequest{"GET", base + "/tasks/" + task + "?history_limit=-1", "", auth}, 422},
+		{"duplicate task history limit", unitRequest{"GET", base + "/tasks/" + task + "?history_limit=1&history_limit=2", "", auth}, 422},
 		{"submit without key", unitRequest{"POST", base + "/tasks", validSubmit, auth}, 400},
 		{"submit oversized key", unitRequest{"POST", base + "/tasks", validSubmit, with(map[string]string{"Idempotency-Key": strings.Repeat("k", 129)})}, 400},
 		{"submit malformed JSON", unitRequest{"POST", base + "/tasks", `{"provider_id":`, with(map[string]string{"Idempotency-Key": "k1"})}, 400},

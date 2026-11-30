@@ -145,6 +145,9 @@
           },
           {
             "$ref": "#/components/parameters/Task"
+          },
+          {
+            "$ref": "#/components/parameters/TaskHistoryLimit"
           }
         ],
         "responses": {
@@ -171,6 +174,9 @@
           },
           "404": {
             "$ref": "#/components/responses/Problem404"
+          },
+          "422": {
+            "$ref": "#/components/responses/Problem422"
           },
           "500": {
             "$ref": "#/components/responses/Problem500"
@@ -2196,6 +2202,16 @@
         "description": "The task.",
         "schema": {
           "$ref": "../jsonschema/identity/common.schema.json#/$defs/uuidv7"
+        }
+      },
+      "TaskHistoryLimit": {
+        "name": "history_limit",
+        "in": "query",
+        "description": "Maximum number of recent task interactions to include. Available only to the task owner.",
+        "schema": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 10
         }
       },
       "Attempt": {

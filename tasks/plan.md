@@ -60,11 +60,31 @@ Work locally in this order, with a verified checkpoint at each boundary.
 |---|---|
 | Routable readiness and 1.0 binding in the native orchestrator | Native orchestrator routing |
 | Per-owner credential binding, spending account, and reversible suspend | Shared-tenant use of the native provisioner |
-| Durable conversation history | A2A clients that request `historyLength` |
 | A visible immutable proposal for additional approval sources | Approving actions beyond the supported connector flow |
 
 The first checkpoint is observable provisioning against the public API. The A2A surface and the
 Kubernetes adapter each have an independent end-to-end gate.
+
+### Task history (#190)
+
+1. Project the original objective, recorded questions and answers, approval decisions, and result
+   reviews from existing task records. Verify that the Surface API serves the bounded projection
+   only to the task owner and that existing tasks require no backfill.
+2. Apply `historyLength` to task reads, lists, and message responses. Verify zero, positive limits,
+   chronological order, retry stability, and reads through a fresh gateway. Run the simulator
+   lifecycle with a scoped orchestrator principal to verify question and review replies.
+
+### Native provisioner (#191)
+
+1. Agree with the orchestrator maintainer on a durable binding from owner and agent kind to the
+   dac-plane tenant, principal, agent record, registry name and spending account. Verify two owners
+   cannot read or mutate each other's tasks and that a mismatched spending account is refused.
+2. Wire `ensure_ready` to create or read the bound record, discover its authenticated card, and
+   return the registry name only after its A2A 1.0 interface is routable. Verify concurrent
+   `ensure_ready` calls converge on that record.
+3. Persist reversible suspension in orchestrator routing and use dac-plane retirement for permanent
+   deletion. Verify suspend and resume preserve the record and card URL. Run one live delegation
+   with dac-plane and the existing provisioner both configured.
 
 ## First checkpoint evidence
 
@@ -117,8 +137,8 @@ and suspend. A2A clients use dac-plane's structured
 interaction data for replies. An owner can approve a visible connector proposal once by echoing its
 digest. The HTTPS integration suite verifies approval and denial, including an incorrect digest and
 an attempt by a tenant reader to read the proposal. Filtered task totals, paging, status, update
-time, and artifact inclusion have integration coverage. General action approval and durable message
-history remain open. The release pipeline still needs to produce the signed image digest.
+time, and artifact inclusion have integration coverage. General action approval remains open.
+The release pipeline still needs to produce the signed image digest.
 
 ## Kubernetes environment checkpoint
 

@@ -17,6 +17,11 @@ type taskView struct {
 	Task      taskRecord        `json:"task"`
 	Attention []attentionRecord `json:"open_attention"`
 	Revisions []revisionView    `json:"revisions"`
+	History   []struct {
+		ID      string          `json:"id"`
+		Kind    string          `json:"kind"`
+		Content json.RawMessage `json:"content"`
+	} `json:"history"`
 }
 
 type revisionView struct {
@@ -27,8 +32,18 @@ type revisionView struct {
 }
 
 func (h *handler) readTask(ctx context.Context, e endpoint, id string) (taskView, string, int) {
+	return h.readTaskWithHistory(ctx, e, id, 0)
+}
+
+func (h *handler) readTaskWithHistory(ctx context.Context, e endpoint, id string, historyLength int) (taskView, string, int) {
 	var view taskView
-	status, etag := h.callSurface(ctx, e, http.MethodGet, "/tasks/"+id, nil, "", "", &view)
+	path := "/tasks/" + id
+	if historyLength > 0 {
+		const maxHistory = 10
+		historyLength = min(historyLength, maxHistory)
+		path += "?history_limit=" + strconv.Itoa(historyLength)
+	}
+	status, etag := h.callSurface(ctx, e, http.MethodGet, path, nil, "", "", &view)
 	if status == http.StatusOK {
 		if view.Task.ID != id || view.Task.Tenant != e.tenant || view.Task.Agent == nil || view.Task.Agent.ID != e.agent {
 			status = http.StatusNotFound
@@ -36,14 +51,18 @@ func (h *handler) readTask(ctx context.Context, e endpoint, id string) (taskView
 			status = http.StatusBadGateway
 		}
 	}
+	if len(view.History) > historyLength {
+		view.History = view.History[len(view.History)-historyLength:]
+	}
 	return view, etag, status
 }
 
 type a2aTask struct {
-	ID        string         `json:"id"`
-	ContextID string         `json:"contextId"`
-	Status    map[string]any `json:"status"`
-	Artifacts []a2aArtifact  `json:"artifacts,omitempty"`
+	ID        string           `json:"id"`
+	ContextID string           `json:"contextId"`
+	Status    map[string]any   `json:"status"`
+	Artifacts []a2aArtifact    `json:"artifacts,omitempty"`
+	History   []map[string]any `json:"history,omitempty"`
 }
 
 type a2aArtifact struct {
@@ -55,6 +74,28 @@ func (h *handler) taskResult(e endpoint, v taskView) a2aTask {
 	t := v.Task
 	status := map[string]any{"state": taskState(t.State), "timestamp": t.UpdatedAt.UTC()}
 	out := a2aTask{ID: t.ID, ContextID: t.ID, Status: status}
+	for _, item := range v.History {
+		if !validID(item.ID) {
+			continue
+		}
+		role := "ROLE_USER"
+		part := map[string]any{"data": map[string]any{"kind": item.Kind, "content": item.Content}}
+		switch item.Kind {
+		case "brief":
+			var brief struct{ Objective string }
+			if json.Unmarshal(item.Content, &brief) != nil || brief.Objective == "" {
+				continue
+			}
+			part = map[string]any{"text": brief.Objective}
+		case "question":
+			role = "ROLE_AGENT"
+		case "answer", "approval", "review":
+		default:
+			continue
+		}
+		out.History = append(out.History, map[string]any{"messageId": item.ID, "taskId": t.ID,
+			"contextId": t.ID, "role": role, "parts": []map[string]any{part}})
+	}
 	if len(v.Revisions) != 0 {
 		last := v.Revisions[len(v.Revisions)-1].Revision
 		if t.State == "ready_for_review" {
@@ -98,6 +139,7 @@ type sendParams struct {
 	Message       incomingMessage `json:"message"`
 	Configuration struct {
 		ReturnImmediately bool            `json:"returnImmediately"`
+		HistoryLength     int             `json:"historyLength"`
 		Push              json.RawMessage `json:"taskPushNotificationConfig"`
 	} `json:"configuration"`
 	Metadata struct {
@@ -108,7 +150,7 @@ type sendParams struct {
 func (h *handler) sendMessage(w http.ResponseWriter, r *http.Request, e endpoint, call rpcRequest) {
 	var args sendParams
 	if json.Unmarshal(call.Params, &args) != nil || args.Tenant != "" || args.Message.ID == "" ||
-		len(args.Message.ID) > 256 || args.Message.Role != "ROLE_USER" || len(args.Message.Parts) == 0 {
+		len(args.Message.ID) > 256 || args.Message.Role != "ROLE_USER" || len(args.Message.Parts) == 0 || args.Configuration.HistoryLength < 0 {
 		writeRPCError(w, call.ID, -32602, "Invalid message")
 		return
 	}
@@ -161,14 +203,14 @@ func (h *handler) sendMessage(w http.ResponseWriter, r *http.Request, e endpoint
 		}
 	}
 	if call.Method == "SendStreamingMessage" {
-		h.streamTask(w, r, e, call.ID, id, false)
+		h.streamTask(w, r, e, call.ID, id, false, args.Configuration.HistoryLength)
 		return
 	}
 	if !args.Configuration.ReturnImmediately {
-		h.waitTask(w, r, e, call.ID, id)
+		h.waitTask(w, r, e, call.ID, id, args.Configuration.HistoryLength)
 		return
 	}
-	view, _, status := h.readTask(r.Context(), e, id)
+	view, _, status := h.readTaskWithHistory(r.Context(), e, id, args.Configuration.HistoryLength)
 	if status != http.StatusOK {
 		writeTaskError(w, call.ID, status)
 		return
@@ -311,9 +353,10 @@ func (h *handler) listTasks(w http.ResponseWriter, r *http.Request, e endpoint, 
 		writeRPCError(w, call.ID, -32602, "Invalid status or page size")
 		return
 	}
-	// Artifact projection reads one more task view per entry. Bound the
-	// upstream work when callers opt in to that projection.
-	if args.IncludeArtifacts {
+	// Bound the upstream work and response size when each entry needs a view.
+	if args.HistoryLength > 0 {
+		size = min(size, 10)
+	} else if args.IncludeArtifacts {
 		size = min(size, 20)
 	}
 	tasks := []listedTask{}
@@ -322,7 +365,7 @@ func (h *handler) listTasks(w http.ResponseWriter, r *http.Request, e endpoint, 
 	if args.Status == "TASK_STATE_AUTH_REQUIRED" {
 		// dac-plane has no state authorised by a later authentication step.
 	} else if args.Context != "" {
-		v, _, status := h.readTask(r.Context(), e, args.Context)
+		v, _, status := h.readTaskWithHistory(r.Context(), e, args.Context, args.HistoryLength)
 		if status == http.StatusOK && (args.Status == "" || taskState(v.Task.State) == args.Status) && !v.Task.UpdatedAt.Before(args.StatusTimestampAfter) {
 			tasks = append(tasks, listEntry(h.interactiveTask(r.Context(), e, v), args.IncludeArtifacts))
 			total = 1
@@ -356,9 +399,9 @@ func (h *handler) listTasks(w http.ResponseWriter, r *http.Request, e endpoint, 
 				return
 			}
 			view := taskView{Task: task}
-			if args.IncludeArtifacts {
+			if args.IncludeArtifacts || args.HistoryLength > 0 {
 				var status int
-				view, _, status = h.readTask(r.Context(), e, task.ID)
+				view, _, status = h.readTaskWithHistory(r.Context(), e, task.ID, args.HistoryLength)
 				if status != http.StatusOK {
 					writeTaskError(w, call.ID, status)
 					return
