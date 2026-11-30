@@ -102,8 +102,13 @@ the billing account and text answers. Result review by an orchestrator stays ope
    that revisions, audit and events omit it. **Done:** a bounded `billing_account` is set at creation and
    read by the creator only; the integration test confirms other principals, revisions and events omit
    it, and that a downgrade refuses while accounts exist.
-4. Add suspend, resume and the account to the Rust provisioning client, then implement the
-   orchestrator's `AgentProvisioner` and registry against it in the orchestrator's repository.
+4. Add suspend, resume and the account to the Rust provisioning client. The HTTPS acceptance
+   test verifies an immutable, creator-visible account, refusals for another principal and a stale
+   ETag, idempotent state transitions, and the same card after resume.
+5. Implement the orchestrator's `AgentProvisioner` and registry in the orchestrator repository.
+   Resolve the durable record for each owner and kind within the scoped principal's dedicated
+   tenant. Verify account matching, concurrent create, routing after a restart, owner-only access to
+   the route, and live delegation with both provisioners enabled.
 
 ## First checkpoint evidence
 

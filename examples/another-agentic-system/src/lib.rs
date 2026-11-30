@@ -49,7 +49,9 @@ pub struct AgentSnapshot {
     pub revision: AgentRevision,
     /// Current lifecycle state.
     pub state: AgentState,
-    /// Pass this exact ETag on a revision or retirement.
+    /// The account fixed at creation, visible only to the creator.
+    pub billing_account: Option<SecretString>,
+    /// Pass this exact ETag on versioned writes.
     pub etag: HeaderValue,
     /// Card advertised by the Surface API, if enabled. Authenticate to it only
     /// after checking that it belongs to the deployment's configured A2A origin.
@@ -62,6 +64,8 @@ pub struct AgentSnapshot {
 pub enum AgentState {
     /// Available for task delegation.
     Active,
+    /// New work is paused. Accepted work and discovery remain available.
+    Suspended,
     /// Closed to new delegation. Existing history remains readable.
     Retired,
 }
@@ -71,6 +75,15 @@ struct CurrentAgent {
     #[serde(flatten)]
     revision: AgentRevision,
     state: AgentState,
+    billing_account: Option<String>,
+}
+
+#[derive(Serialize)]
+struct CreateAgent<'a> {
+    #[serde(flatten)]
+    profile: &'a Profile,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    billing_account: Option<&'a str>,
 }
 
 /// Surface API client error. It never includes an upstream response body.
@@ -159,10 +172,38 @@ impl AgentSession<'_> {
         operation_key: &str,
         profile: &Profile,
     ) -> Result<AgentSnapshot, Error> {
+        self.create_agent(operation_key, profile, None).await
+    }
+
+    /// Create an agent with an immutable billing account. Reuse the same key, profile and
+    /// account on retries.
+    pub async fn create_with_billing_account(
+        &self,
+        operation_key: &str,
+        profile: &Profile,
+        billing_account: &SecretString,
+    ) -> Result<AgentSnapshot, Error> {
+        self.create_agent(
+            operation_key,
+            profile,
+            Some(billing_account.expose_secret()),
+        )
+        .await
+    }
+
+    async fn create_agent(
+        &self,
+        operation_key: &str,
+        profile: &Profile,
+        billing_account: Option<&str>,
+    ) -> Result<AgentSnapshot, Error> {
         let response = self
             .request(Method::POST, "")
             .header("Idempotency-Key", operation_key)
-            .json(profile)
+            .json(&CreateAgent {
+                profile,
+                billing_account,
+            })
             .send()
             .await?;
         snapshot(response, StatusCode::CREATED).await
@@ -204,6 +245,28 @@ impl AgentSession<'_> {
         Ok(expect(response, StatusCode::OK)?.json().await?)
     }
 
+    /// Pause new delegation at the observed version. Replay with the original key and ETag.
+    pub async fn suspend(
+        &self,
+        agent: Uuid,
+        etag: &HeaderValue,
+        operation_key: &str,
+    ) -> Result<AgentSnapshot, Error> {
+        self.change_state(agent, etag, operation_key, "suspend")
+            .await
+    }
+
+    /// Allow new delegation at the observed version. Replay with the original key and ETag.
+    pub async fn resume(
+        &self,
+        agent: Uuid,
+        etag: &HeaderValue,
+        operation_key: &str,
+    ) -> Result<AgentSnapshot, Error> {
+        self.change_state(agent, etag, operation_key, "resume")
+            .await
+    }
+
     /// Retire a record at the version observed by the caller.
     pub async fn retire(
         &self,
@@ -211,8 +274,19 @@ impl AgentSession<'_> {
         etag: &HeaderValue,
         operation_key: &str,
     ) -> Result<AgentSnapshot, Error> {
+        self.change_state(agent, etag, operation_key, "retire")
+            .await
+    }
+
+    async fn change_state(
+        &self,
+        agent: Uuid,
+        etag: &HeaderValue,
+        operation_key: &str,
+        action: &str,
+    ) -> Result<AgentSnapshot, Error> {
         let response = self
-            .request(Method::POST, &format!("/{agent}/retire"))
+            .request(Method::POST, &format!("/{agent}/{action}"))
             .header("Idempotency-Key", operation_key)
             .header(IF_MATCH, etag)
             .header(CONTENT_TYPE, "application/json")
@@ -256,6 +330,7 @@ async fn snapshot(response: Response, expected: StatusCode) -> Result<AgentSnaps
     Ok(AgentSnapshot {
         revision: current.revision,
         state: current.state,
+        billing_account: current.billing_account.map(SecretString::from),
         etag,
         card_url,
     })
