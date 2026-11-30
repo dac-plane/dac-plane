@@ -9,7 +9,7 @@ revision=${4:?}
 digests=${5:?}
 
 images='{}'
-for target in dac-plane dac-codex-adapter dac-e2b-adapter dac-s3-adapter; do
+for target in dac-plane dac-codex-adapter dac-e2b-adapter dac-s3-adapter dac-a2a-surface dac-kubernetes-adapter; do
 	digest=$(<"$digests/$target")
 	images=$(jq --arg t "$target" --arg r "$namespace/$target@$digest" '. + {($t): $r}' <<<"$images")
 done

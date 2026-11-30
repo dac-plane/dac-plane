@@ -42,6 +42,7 @@ var (
 	connectionContract   = schematest.GoContract[ConnectionRequest](schemaPath("connection-request.schema.json"))
 	connGrantContract    = schematest.GoContract[ConnectionGrantRequest](schemaPath("connection-grant-request.schema.json"))
 	agentContract        = schematest.GoContract[AgentRequest](schemaPath("agent-request.schema.json"))
+	agentCreateContract  = schematest.GoContract[AgentCreateRequest](schemaPath("agent-create-request.schema.json"))
 )
 
 func newID[K any](t *testing.T) ids.ID[K] {
@@ -103,6 +104,7 @@ func validRequests(t *testing.T) map[string]struct {
 		"submit to agent":                    {submitContract, schematest.Marshal(t, SubmitTaskRequest{Agent: newID[ids.Agent](t), Objective: "Update the fixture", AcceptanceCriteria: []string{"The fixture is updated"}, Deadline: testNow.Add(time.Hour), Unit: "usd_cents", Ceiling: 100, Amount: 10})},
 		"submit to agent on another runtime": {submitContract, schematest.Marshal(t, SubmitTaskRequest{Agent: newID[ids.Agent](t), Provider: newID[ids.Provider](t), Objective: "Update the fixture", AcceptanceCriteria: []string{"The fixture is updated"}, Deadline: testNow.Add(time.Hour), Unit: "usd_cents", Ceiling: 100, Amount: 10})},
 		"agent":                              {agentContract, schematest.Marshal(t, AgentRequest{Name: "Reviewer", Role: "Reviews changes for correctness", Instructions: "Read the whole change first.", Provider: newID[ids.Provider](t), EnvironmentProvider: newID[ids.Provider](t)})},
+		"agent with a billing account":       {agentCreateContract, schematest.Marshal(t, AgentCreateRequest{AgentRequest: AgentRequest{Name: "Reviewer", Role: "Reviews changes", Provider: newID[ids.Provider](t), EnvironmentProvider: newID[ids.Provider](t)}, BillingAccount: "billing/owner-1"})},
 		"agent without instructions":         {agentContract, schematest.Marshal(t, AgentRequest{Name: "Reviewer", Role: "Reviews changes", Provider: newID[ids.Provider](t), EnvironmentProvider: newID[ids.Provider](t)})},
 	}
 }
@@ -181,6 +183,9 @@ func TestSurfaceSchemaAndGoRejectTheSameInvalidRequests(t *testing.T) {
 		{"agent without provider", "agent", func(d map[string]any) { delete(d, "provider_id") }},
 		{"agent without environment provider", "agent", func(d map[string]any) { delete(d, "environment_provider_id") }},
 		{"agent with model", "agent", func(d map[string]any) { d["model"] = "x" }},
+		{"agent revision naming an account", "agent", func(d map[string]any) { d["billing_account"] = "billing/owner-1" }},
+		{"agent account with an address", "agent with a billing account", func(d map[string]any) { d["billing_account"] = "someone@example.com" }},
+		{"agent empty account with space", "agent with a billing account", func(d map[string]any) { d["billing_account"] = "cost center" }},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -242,6 +247,7 @@ func TestSurfaceSchemasAcceptGoResponses(t *testing.T) {
 	if strings.Contains(string(schematest.Marshal(t, rework)), "secret detail") {
 		t.Fatal("submission body exposes provider error text")
 	}
+	history := []store.TaskInteraction{{ID: task.String(), Kind: "brief", Content: json.RawMessage(`{"objective":"Update the fixture"}`)}}
 	for name, response := range map[string]struct {
 		schema string
 		body   any
@@ -260,6 +266,7 @@ func TestSurfaceSchemasAcceptGoResponses(t *testing.T) {
 		"accepted review":       {"review-result.schema.json", ReviewBody{Review: review}},
 		"full task view":        {"task-view.schema.json", taskBody(application.TaskView{Task: taskRecord, Attempt: &attempt, Revisions: []application.RevisionView{{Revision: revision}}})},
 		"task view":             {"task-view.schema.json", taskBody(application.TaskView{Task: taskRecord})},
+		"task history":          {"task-view.schema.json", taskBody(application.TaskView{Task: taskRecord, History: history})},
 		"legacy task view":      {"task-view.schema.json", taskBody(application.TaskView{Task: legacyTask})},
 		"attention":             {"attention-list.schema.json", AttentionListBody{Attention: []lifecycle.AttentionRequest{}}},
 		"cancel":                {"cancel-result.schema.json", CancelBody{Task: task.String(), State: "cancelling"}},

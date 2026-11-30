@@ -34,7 +34,13 @@ RUN --mount=type=cache,target=/go/pkg/mod \
     -o /out/dac-plane-operationstest ./cmd/dac-plane && \
     CGO_ENABLED=0 GOOS="${TARGETOS}" GOARCH="${TARGETARCH}" \
     go build -mod=readonly -trimpath -ldflags="-s -w -buildid=" \
-    -o /out/dac-sim-adapter ./cmd/dac-sim-adapter
+    -o /out/dac-sim-adapter ./cmd/dac-sim-adapter && \
+    CGO_ENABLED=0 GOOS="${TARGETOS}" GOARCH="${TARGETARCH}" \
+    go build -mod=readonly -trimpath -ldflags="-s -w -buildid=" \
+    -o /out/dac-a2a-surface ./cmd/dac-a2a-surface && \
+    CGO_ENABLED=0 GOOS="${TARGETOS}" GOARCH="${TARGETARCH}" \
+    go build -mod=readonly -trimpath -ldflags="-s -w -buildid=" \
+    -o /out/dac-kubernetes-adapter ./cmd/dac-kubernetes-adapter
 
 FROM golang:1.27.4-bookworm@sha256:4fa7c968ba93f1635670522dbb01a2c78150443e1385746924566079f36570ea AS codex-adapter-build
 
@@ -142,6 +148,38 @@ COPY LICENSE NOTICE third_party/THIRD_PARTY_NOTICES.txt /licenses/
 COPY --from=build --chown=nonroot:nonroot /out/dac-plane /dac-plane
 USER nonroot:nonroot
 ENTRYPOINT ["/dac-plane"]
+
+FROM gcr.io/distroless/static-debian12:nonroot@sha256:afa5c872c891853ca7fcf1f12c3edb23f7eeef36189728842dd51042ff57f7ab AS dac-a2a-surface
+
+ARG VERSION
+ARG REVISION
+ARG KIT_VERSION
+LABEL org.opencontainers.image.title="dac-a2a-surface" \
+      org.opencontainers.image.source="https://github.com/dac-plane/dac-plane" \
+      org.opencontainers.image.licenses="Apache-2.0" \
+      org.opencontainers.image.version="${VERSION}" \
+      org.opencontainers.image.revision="${REVISION}" \
+      io.dac-plane.adapterkit.version="${KIT_VERSION}"
+COPY LICENSE NOTICE third_party/THIRD_PARTY_NOTICES.txt /licenses/
+COPY --from=build --chown=nonroot:nonroot /out/dac-a2a-surface /dac-a2a-surface
+USER nonroot:nonroot
+ENTRYPOINT ["/dac-a2a-surface"]
+
+FROM gcr.io/distroless/static-debian12:nonroot@sha256:afa5c872c891853ca7fcf1f12c3edb23f7eeef36189728842dd51042ff57f7ab AS dac-kubernetes-adapter
+
+ARG VERSION
+ARG REVISION
+ARG KIT_VERSION
+LABEL org.opencontainers.image.title="dac-kubernetes-adapter" \
+      org.opencontainers.image.source="https://github.com/dac-plane/dac-plane" \
+      org.opencontainers.image.licenses="Apache-2.0" \
+      org.opencontainers.image.version="${VERSION}" \
+      org.opencontainers.image.revision="${REVISION}" \
+      io.dac-plane.adapterkit.version="${KIT_VERSION}"
+COPY LICENSE NOTICE third_party/THIRD_PARTY_NOTICES.txt /licenses/
+COPY --from=build --chown=nonroot:nonroot /out/dac-kubernetes-adapter /dac-kubernetes-adapter
+USER nonroot:nonroot
+ENTRYPOINT ["/dac-kubernetes-adapter"]
 
 FROM gcr.io/distroless/static-debian12:nonroot@sha256:afa5c872c891853ca7fcf1f12c3edb23f7eeef36189728842dd51042ff57f7ab AS dac-plane-operationstest
 

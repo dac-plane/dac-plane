@@ -66,6 +66,11 @@ func newSurface(t *testing.T) *surface {
 
 func newSurfaceWith(t *testing.T, options httpapi.Options) *surface {
 	t.Helper()
+	return newSurfaceWithOwner(t, options, ids.PrincipalID{})
+}
+
+func newSurfaceWithOwner(t *testing.T, options httpapi.Options, scopedOwner ids.PrincipalID) *surface {
+	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
 	t.Cleanup(cancel)
 	databaseURL := testpostgres.Start(t)
@@ -103,7 +108,12 @@ func newSurfaceWith(t *testing.T, options httpapi.Options) *surface {
 		t.Fatal(err)
 	}
 	for subject, reader := range map[string]bool{"owner": false, "other": false, "reader": true} {
-		principal, err := p.CreatePrincipal(ctx, s.tenant, ids.PrincipalID{}, identity.PrincipalHuman)
+		var id ids.PrincipalID
+		kind := identity.PrincipalHuman
+		if subject == "owner" && !scopedOwner.IsZero() {
+			id, kind = scopedOwner, identity.PrincipalService
+		}
+		principal, err := p.CreatePrincipal(ctx, s.tenant, id, kind)
 		if err != nil {
 			t.Fatal(err)
 		}

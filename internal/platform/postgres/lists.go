@@ -21,41 +21,106 @@ const listSchemaVersion = 20
 type TaskPosition struct {
 	CreatedAt time.Time
 	Task      ids.TaskID
+	Context   ids.TaskID
 }
 
 // TaskFilter narrows a task listing. A zero field does not filter.
 type TaskFilter struct {
-	Owner ids.PrincipalID
-	State lifecycle.TaskState
-	Agent ids.AgentID
+	Owner           ids.PrincipalID
+	States          []lifecycle.TaskState
+	Agent           ids.AgentID
+	UpdatedAfter    time.Time
+	Context         ids.TaskID
+	IncludeContexts bool
+}
+
+func taskListingSource(ctx context.Context, q Querier, filter TaskFilter) (string, string, error) {
+	source := " from task t"
+	contextID := "t.task_id"
+	// $6 stays in the query without a context filter so the numbering holds.
+	inContext := "$6::uuid is null"
+	if !filter.Context.IsZero() {
+		inContext = "t.task_id = $6::uuid"
+	}
+	if !filter.Context.IsZero() || filter.IncludeContexts {
+		available, err := taskMessagesAvailable(ctx, q)
+		if err != nil {
+			return "", "", err
+		}
+		if available && !filter.Context.IsZero() {
+			// Selecting the members by identifier uses the context index. The
+			// first task belongs to its conversation without a message too.
+			inContext = `t.task_id in (
+				select task_id from task_message where tenant_id = $1 and context_id = $6::uuid
+				union all
+				select $6::uuid where not exists (
+					select 1 from task_message where tenant_id = $1 and task_id = $6::uuid))`
+		}
+		if available && filter.IncludeContexts {
+			source += " left join task_message m using (tenant_id, task_id)"
+			contextID = "coalesce(m.context_id, t.task_id)"
+		}
+	}
+	return source + `
+		where t.tenant_id = $1
+		  and ($2::uuid is null or t.owner_id = $2::uuid)
+		  and ($3::text[] is null or t.state = any($3::text[]))
+		  and ($4::text is null or to_jsonb(t)->>'agent_id' = $4::text)
+		  and ($5::timestamptz is null or t.updated_at >= $5::timestamptz)
+		  and ` + inContext, contextID, nil
+}
+
+func (filter TaskFilter) args(tenant ids.TenantID) []any {
+	var owner, agent, updated, contextID any
+	var states []string
+	if !filter.Owner.IsZero() {
+		owner = filter.Owner.String()
+	}
+	for _, state := range filter.States {
+		states = append(states, string(state))
+	}
+	if !filter.Agent.IsZero() {
+		agent = filter.Agent.String()
+	}
+	if !filter.UpdatedAfter.IsZero() {
+		updated = filter.UpdatedAfter
+	}
+	if !filter.Context.IsZero() {
+		contextID = filter.Context.String()
+	}
+	return []any{tenant.String(), owner, states, agent, updated, contextID}
+}
+
+// CountTasks counts matches before cursor pagination.
+func CountTasks(ctx context.Context, q Querier, tenant ids.TenantID, filter TaskFilter) (int64, error) {
+	var total int64
+	source, _, err := taskListingSource(ctx, q, filter)
+	if err != nil {
+		return 0, err
+	}
+	err = q.QueryRow(ctx, `select count(*)`+source, filter.args(tenant)...).Scan(&total)
+	return total, err
 }
 
 // ListTaskPositions returns up to limit tasks of the tenant, newest first by
 // creation, that come after position when it is set. The caller reads each task.
 func ListTaskPositions(ctx context.Context, q Querier, tenant ids.TenantID, filter TaskFilter, after *TaskPosition, limit int) ([]TaskPosition, error) {
-	var owner, state, agent, createdAt, taskID any
-	if !filter.Owner.IsZero() {
-		owner = filter.Owner.String()
-	}
-	if filter.State != "" {
-		state = string(filter.State)
-	}
-	if !filter.Agent.IsZero() {
-		agent = filter.Agent.String()
-	}
+	var createdAt, taskID any
 	if after != nil {
 		createdAt, taskID = after.CreatedAt, after.Task.String()
 	}
-	rows, err := q.Query(ctx, `
-		select task_id::text, created_at from task t
-		where tenant_id = $1
-		  and ($2::uuid is null or owner_id = $2::uuid)
-		  and ($3::text is null or state = $3::text)
-		  and ($4::text is null or to_jsonb(t)->>'agent_id' = $4::text)
-		  and ($5::timestamptz is null or (created_at, task_id) < ($5::timestamptz, $6::uuid))
-		order by created_at desc, task_id desc
-		limit $7`,
-		tenant.String(), owner, state, agent, createdAt, taskID, limit,
+	source, contextID, err := taskListingSource(ctx, q, filter)
+	if err != nil {
+		return nil, err
+	}
+	contextColumn := "null::text"
+	if filter.IncludeContexts {
+		contextColumn = contextID + "::text"
+	}
+	rows, err := q.Query(ctx, `select t.task_id::text, t.created_at, `+contextColumn+source+`
+		  and ($7::timestamptz is null or (t.created_at, t.task_id) < ($7::timestamptz, $8::uuid))
+		order by t.created_at desc, t.task_id desc
+		limit $9`, append(filter.args(tenant), createdAt, taskID, limit)...,
 	)
 	if err != nil {
 		return nil, err
@@ -64,12 +129,18 @@ func ListTaskPositions(ctx context.Context, q Querier, tenant ids.TenantID, filt
 	var positions []TaskPosition
 	for rows.Next() {
 		var text string
+		var group *string
 		var position TaskPosition
-		if err := rows.Scan(&text, &position.CreatedAt); err != nil {
+		if err := rows.Scan(&text, &position.CreatedAt, &group); err != nil {
 			return nil, err
 		}
 		if position.Task, err = parseID[ids.Task](`task.task_id`, text); err != nil {
 			return nil, err
+		}
+		if group != nil {
+			if position.Context, err = parseID[ids.Task](`task_message.context_id`, *group); err != nil {
+				return nil, err
+			}
 		}
 		positions = append(positions, position)
 	}

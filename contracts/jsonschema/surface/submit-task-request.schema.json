@@ -6,12 +6,15 @@
   "required": [
     "objective",
     "acceptance_criteria",
-    "deadline",
     "unit",
     "ceiling",
     "amount"
   ],
   "additionalProperties": false,
+  "dependentRequired": {
+    "message_id": ["agent_id"],
+    "context_id": ["message_id"]
+  },
   "anyOf": [
     {
       "required": [
@@ -21,12 +24,24 @@
     {
       "required": [
         "provider_id",
-        "environment_provider_id"
+        "environment_provider_id",
+        "deadline"
       ]
     }
   ],
   "properties": {
     "agent_id": {
+      "$ref": "../identity/common.schema.json#/$defs/uuidv7"
+    },
+    "message_id": {
+      "description": "Original message identifier, from 1 to 256 UTF-8 bytes.",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256,
+      "pattern": "^[^\\x00]+$"
+    },
+    "context_id": {
+      "description": "First task in the conversation, belonging to the same owner and agent in this tenant.",
       "$ref": "../identity/common.schema.json#/$defs/uuidv7"
     },
     "provider_id": {
@@ -59,6 +74,7 @@
       ]
     },
     "deadline": {
+      "description": "Required without agent_id. An agent-delegated task defaults to one hour from its original submission.",
       "$ref": "../identity/common.schema.json#/$defs/timestamp"
     },
     "unit": {

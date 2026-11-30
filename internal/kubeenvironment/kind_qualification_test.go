@@ -1,0 +1,245 @@
+//go:build kubernetesqualification
+
+package kubeenvironment
+
+import (
+	"bytes"
+	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/netip"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/coder/websocket"
+	journal "github.com/dac-plane/dac-plane/adapterkit/environmentjournal"
+	"github.com/dac-plane/dac-plane/adapterkit/wire"
+)
+
+const qualificationNamespace = "dac-plane-environments"
+
+func TestKindEnvironment(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 4*time.Minute)
+	defer cancel()
+	kubectl := func(input []byte, args ...string) string {
+		t.Helper()
+		cmd := exec.CommandContext(ctx, "kubectl", args...)
+		cmd.Stdin = bytes.NewReader(input)
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("kubectl %s: %v\n%s", args[0], err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	caData := kubectl(nil, "config", "view", "--minify", "--raw", "-o", "jsonpath={.clusters[0].cluster.certificate-authority-data}")
+	apiCA, err := base64.StdEncoding.DecodeString(caData)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tokenPath := filepath.Join(t.TempDir(), "token")
+	token := kubectl(nil, "-n", "dac-plane", "create", "token", "dac-kubernetes-adapter", "--duration=15m")
+	if err := os.WriteFile(tokenPath, []byte(token), 0600); err != nil {
+		t.Fatal(err)
+	}
+	state, err := journal.Open(filepath.Join(t.TempDir(), "journal.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer state.Close()
+	key := []byte("dac-plane disposable qualification key")
+	image := os.Getenv("KUBE_QUALIFICATION_WORKLOAD")
+	proxy, err := netip.ParseAddrPort(os.Getenv("KUBE_QUALIFICATION_PROXY"))
+	if err != nil {
+		t.Fatalf("qualification proxy address: %v", err)
+	}
+	handler, err := New(Config{
+		Origin:    kubectl(nil, "config", "view", "--minify", "-o", "jsonpath={.clusters[0].cluster.server}"),
+		TokenFile: tokenPath, Namespace: qualificationNamespace, RuntimeNamespace: "dac-plane", RuntimeClass: "qualification",
+		Image: image, ExecProxyImage: os.Getenv("KUBE_QUALIFICATION_SIDECAR"), ExecTLSSecret: "qualification-tls",
+		Proxy: proxy, AttachKey: key, Store: state, HTTPClient: qualificationHTTPClient(t, apiCA),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := wire.Request{Role: wire.RoleEnvironment, Operation: provisionID, Attempt: attemptID, Tenant: tenantID,
+		Delivery: deliveryID, Method: "provision", Arguments: json.RawMessage("{}"), Deadline: time.Now().Add(5 * time.Minute)}
+	for range 2 {
+		reply, err := handler.Send(ctx, req)
+		if err != nil || reply.Outcome != wire.OutcomeOK {
+			t.Fatalf("provision: %+v %v", reply, err)
+		}
+	}
+	name := podName(attemptID)
+	kubectl(nil, "-n", qualificationNamespace, "wait", "--for=condition=Ready", "pod/"+name, "--timeout=120s")
+	if got := kubectl(nil, "-n", qualificationNamespace, "get", "pods", "-l", labelAttempt+"="+name, "-o", "name"); got != "pod/"+name {
+		t.Fatalf("attempt pods = %q", got)
+	}
+	if got := kubectl(nil, "-n", qualificationNamespace, "get", "pod", name, "-o", "jsonpath={.spec.runtimeClassName}/{.spec.automountServiceAccountToken}"); got != "qualification/false" {
+		t.Fatalf("selected RuntimeClass and token mount = %q", got)
+	}
+	if err := handler.reconcileOperation(ctx, provisionID); err != nil {
+		t.Fatal(err)
+	}
+	if events, err := state.EventsAfter(provisionID, 0); err != nil || len(events) != 1 || !strings.Contains(string(events[0].Payload), `"state":"running"`) {
+		t.Fatalf("running observation: %+v %v", events, err)
+	}
+
+	kubectl(nil, "-n", "dac-plane", "run", "qualification-runtime", "--image="+image, "--restart=Never",
+		"--labels="+labelRuntime+"=true", "--command", "--", "sleep", "300")
+	kubectl(nil, "-n", "dac-plane", "wait", "--for=condition=Ready", "pod/qualification-runtime", "--timeout=90s")
+	cert, err := os.ReadFile(os.Getenv("KUBE_QUALIFICATION_CERTIFICATE"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	mac := hmac.New(sha256.New, key)
+	_, _ = mac.Write([]byte("dac-exec-server-v1\x00" + resourceRef(attemptID)))
+	params, err := json.Marshal(qualificationExec{
+		URL:   "wss://" + name + "." + qualificationNamespace + ".svc:8080",
+		Token: hex.EncodeToString(mac.Sum(nil)), CA: cert,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	kubectl(params, "-n", "dac-plane", "exec", "-i", "qualification-runtime", "--",
+		"env", "KUBE_QUALIFICATION_IN_POD=1", "/usr/local/bin/qualification.test", "-test.run=^TestKindExecClient$")
+	t.Log("authenticated WSS exec completed in the attempt pod")
+
+	blocked := netip.AddrPortFrom(proxy.Addr(), 3129).String()
+	// Confirm both proxy listeners exist from outside the workload namespace.
+	for _, target := range []string{proxy.String(), blocked} {
+		kubectl(nil, "-n", "dac-plane", "exec", "qualification-runtime", "--", "curl", "--noproxy", "*", "-fsS", "--max-time", "5", "http://"+target+"/")
+	}
+	kubectl(nil, "-n", qualificationNamespace, "exec", name, "-c", "exec", "--", "sh", "-ec",
+		`test ! -e /var/run/secrets/kubernetes.io/serviceaccount/token
+test -f /workspace/qualification-marker
+test ! -e /exec-tls/tls.key
+curl --noproxy '*' -fsS --max-time 5 "$1" >/dev/null
+if curl --noproxy '*' -fsS --max-time 3 "$2" >/dev/null 2>&1; then exit 1; fi`,
+		"qualification", "http://"+proxy.String()+"/", "http://"+blocked+"/")
+	t.Log("proxy TCP port allowed, a second live port denied, and workload token and TLS key absent")
+
+	req.Method, req.Operation, req.Arguments = "stop", stopID, json.RawMessage(`{"provision_operation_id":"`+provisionID+`"}`)
+	if reply, err := handler.Send(ctx, req); err != nil || reply.Outcome != wire.OutcomeOK {
+		t.Fatalf("stop: %+v %v", reply, err)
+	}
+	for {
+		if err := handler.reconcileOperation(ctx, stopID); err != nil {
+			t.Fatal(err)
+		}
+		op, err := state.Operation(stopID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if op.State == "observed" {
+			if !strings.Contains(string(op.Receipt), `"state":"absent"`) {
+				t.Fatalf("stop observation: %s", op.Receipt)
+			}
+			break
+		}
+		select {
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+		case <-time.After(time.Second):
+		}
+	}
+	for _, kind := range []string{"pod", "service"} {
+		if got := kubectl(nil, "-n", qualificationNamespace, "get", kind, name, "--ignore-not-found", "-o", "name"); got != "" {
+			t.Fatalf("stop left %s", got)
+		}
+	}
+	t.Log("stop confirmed that the pod and service were deleted")
+}
+
+type qualificationExec struct {
+	URL, Token string
+	CA         []byte
+}
+
+func qualificationHTTPClient(t *testing.T, pem []byte) *http.Client {
+	t.Helper()
+	roots := x509.NewCertPool()
+	if !roots.AppendCertsFromPEM(pem) {
+		t.Fatal("invalid qualification CA")
+	}
+	return &http.Client{Transport: &http.Transport{TLSClientConfig: &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12}}}
+}
+
+func TestKindExecClient(t *testing.T) {
+	if os.Getenv("KUBE_QUALIFICATION_IN_POD") != "1" {
+		t.Skip("run inside the qualification runtime pod")
+	}
+	var config qualificationExec
+	if err := json.NewDecoder(os.Stdin).Decode(&config); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 25*time.Second)
+	defer cancel()
+	options := &websocket.DialOptions{
+		HTTPClient: qualificationHTTPClient(t, config.CA),
+		HTTPHeader: http.Header{"Authorization": {"Bearer " + config.Token}},
+	}
+	conn, _, err := websocket.Dial(ctx, config.URL, options)
+	// The pod readiness probe reaches the pod IP directly. Service routing
+	// can still be converging when the runtime pod first tries the ClusterIP.
+	for errors.Is(err, syscall.ECONNREFUSED) {
+		select {
+		case <-ctx.Done():
+			t.Fatalf("exec Service did not become reachable: %v (%v)", ctx.Err(), err)
+		case <-time.After(250 * time.Millisecond):
+		}
+		conn, _, err = websocket.Dial(ctx, config.URL, options)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.CloseNow()
+	write := func(message string) {
+		t.Helper()
+		if err := conn.Write(ctx, websocket.MessageText, []byte(message)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	read := func() (uint64, string, int) {
+		t.Helper()
+		_, data, err := conn.Read(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var message struct {
+			ID     uint64
+			Method string
+			Error  json.RawMessage
+			Params struct{ ExitCode int }
+		}
+		if err := json.Unmarshal(data, &message); err != nil || message.Error != nil {
+			t.Fatalf("exec RPC error: %s (%v)", data, err)
+		}
+		return message.ID, message.Method, message.Params.ExitCode
+	}
+	write(`{"id":1,"method":"initialize","params":{"clientName":"dac-kubernetes-qualification"}}`)
+	for id, _, _ := read(); id != 1; id, _, _ = read() {
+	}
+	write(`{"method":"initialized","params":{}}`)
+	write(`{"id":2,"method":"process/start","params":{"processId":"marker","argv":["/bin/sh","-ec","printf verified >/workspace/qualification-marker"],"cwd":"file:///workspace","env":{"PATH":"/usr/bin:/bin"},"tty":false,"pipeStdin":false}}`)
+	for {
+		_, method, code := read()
+		if method == "process/exited" {
+			if code != 0 {
+				t.Fatalf("workload command exited %d", code)
+			}
+			return
+		}
+	}
+}

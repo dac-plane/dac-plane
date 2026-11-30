@@ -13,6 +13,10 @@
     "task": {
       "$ref": "../lifecycle/task.schema.json"
     },
+    "context_id": {
+      "description": "First task in the conversation when the context differs from this task's ID.",
+      "$ref": "../identity/common.schema.json#/$defs/uuidv7"
+    },
     "attempt": {
       "$ref": "../lifecycle/attempt.schema.json"
     },
@@ -29,6 +33,23 @@
       "type": "array",
       "items": {
         "$ref": "revision-view.schema.json"
+      }
+    },
+    "history": {
+      "description": "Recent durable task interactions in chronological order. Available only to the owner on request.",
+      "type": "array",
+      "maxItems": 10,
+      "items": {
+        "type": "object",
+        "required": ["id", "kind", "content"],
+        "additionalProperties": false,
+        "properties": {
+          "id": {"type": "string", "minLength": 1, "maxLength": 256, "pattern": "^[^\\x00]+$"},
+          "kind": {"enum": ["brief", "question", "answer", "approval", "review"]},
+          "content": {"type": "object"}
+        },
+        "if": {"properties": {"kind": {"const": "brief"}}},
+        "else": {"properties": {"id": {"$ref": "../identity/common.schema.json#/$defs/uuidv7"}}}
       }
     }
   }

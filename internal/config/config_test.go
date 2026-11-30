@@ -2,10 +2,34 @@ package config
 
 import (
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/dac-plane/dac-plane/internal/ids"
 )
+
+func TestLoadSurfaceProvisionerPrincipals(t *testing.T) {
+	first, err := ids.New[ids.Principal]()
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := ids.New[ids.Principal]()
+	if err != nil {
+		t.Fatal(err)
+	}
+	const variable = "DAC_SURFACE_PROVISIONER_PRINCIPALS"
+	values := map[string]string{databaseURLEnv: "postgres://localhost/dac", variable: first.String() + ", " + second.String()}
+	cfg, err := Load(mapLookup(values))
+	if err != nil || !slices.Equal(cfg.SurfaceProvisionerPrincipals, []ids.PrincipalID{first, second}) {
+		t.Fatalf("provisioner principals = %v, %v", cfg.SurfaceProvisionerPrincipals, err)
+	}
+	values[variable] += ",invalid"
+	if _, err := Load(mapLookup(values)); err == nil || !strings.Contains(err.Error(), variable) {
+		t.Fatalf("malformed provisioner principal error = %v", err)
+	}
+}
 
 func TestLoadRequiresDatabaseURL(t *testing.T) {
 	_, err := Load(mapLookup(nil))

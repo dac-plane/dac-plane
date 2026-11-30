@@ -26,7 +26,7 @@ Everything belongs to a tenant: `https://HOST:8443/v1/tenants/{tenant}/...`. Ide
 | Area | Operations |
 |---|---|
 | Providers | List the runtime and environment providers you may name. |
-| Agents | Create an agent; list, read, revise and retire agents; read an earlier revision of one. |
+| Agents | Create an agent; list, read, revise, suspend, resume and retire agents; read an earlier revision of one. |
 | Tasks | Submit a task, to an agent or to providers you name; list the tasks you may read; read one with its attempt, open attention and revisions; read one attempt or revision; request cancellation. |
 | Attention | List open attention requests; read one; read the text of a question; inspect an owner-only connector proposal; decide it. |
 | Results | Read an artifact of a revision and download its content; review a revision: accept, request changes or reject. |
@@ -58,9 +58,9 @@ Errors are [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) problem documents,
 | `401` | No valid token. | Get a new token. |
 | `403` | The token's principal may not do this. | Check the binding and permissions. |
 | `404` | No such record, or one this principal may not read: the two look the same, so a response never reveals what it hides. | |
-| `409` | The lifecycle refused the command in the record's current state; `detail` names the reason. Or another active agent already has the name. | Read the record; the command may no longer apply. Choose another name. |
+| `409` | The lifecycle refused the command in the record's current state; `detail` names the reason. Or another non-retired agent already has the name. | Read the record; the command may no longer apply. Choose another name. |
 | `412` | The record changed since you read it. | Read it again and decide again. |
-| `422` | Valid JSON that is not a valid command, a reused `Idempotency-Key`, a provider with no qualified harness or registration, or an agent that does not exist or is retired. | Fix the command or the provisioning. |
+| `422` | Valid JSON that is not a valid command, a reused `Idempotency-Key`, a provider with no qualified harness or registration, or an agent that does not exist, is suspended or is retired. | Fix the command or the provisioning. |
 | `428` | `If-Match` missing. | Send it. |
 | `503` | The operation needs a database migration that has not run yet, during an upgrade. | Retry after the upgrade completes. |
 

@@ -3,6 +3,7 @@
 package httpapi_test
 
 import (
+	"bytes"
 	"database/sql"
 	"encoding/json"
 	"io"
@@ -247,6 +248,144 @@ func TestSurfaceAgentsThroughHTTP(t *testing.T) {
 		t.Fatalf("revise a retired agent = %s", got)
 	}
 	decodeInto[lifecycle.Agent](t, s.do(t, call{method: "POST", path: "/agents", as: "other", key: "agent-5", body: body}), 201)
+}
+
+// TestSurfaceAgentSuspensionAndBillingAccount covers ADR-0030: a suspended
+// agent takes no new work and keeps its name, and only the creator reads who
+// pays for it.
+func TestSurfaceAgentSuspensionAndBillingAccount(t *testing.T) {
+	s := newSurface(t)
+	s.registerRuntime(t)
+	const account = "billing/owner-1"
+	body := httpapi.AgentCreateRequest{AgentRequest: s.agentBody("Coder"), BillingAccount: account}
+	invalid := body
+	invalid.BillingAccount = "someone@example.com"
+	if got := s.do(t, call{method: "POST", path: "/agents", as: "owner", key: "billing-invalid", body: invalid}); got.status != 400 && got.status != 422 {
+		t.Fatalf("invalid account = %d %s", got.status, got.body)
+	}
+	agent := decodeInto[lifecycle.Agent](t, s.do(t, call{method: "POST", path: "/agents", as: "owner", key: "billing-1", body: body}), 201)
+	if agent.BillingAccount != account {
+		t.Fatalf("created account = %q", agent.BillingAccount)
+	}
+	changed := body
+	changed.BillingAccount = "billing/owner-2"
+	if got := problemType(t, s.do(t, call{method: "POST", path: "/agents", as: "owner", key: "billing-1", body: changed}), 422); got != "idempotency-key-reused" {
+		t.Fatalf("reused key with another account = %s", got)
+	}
+
+	path := "/agents/" + agent.ID.String()
+	if got := decodeInto[lifecycle.Agent](t, s.do(t, call{method: "GET", path: path, as: "owner"}), 200); got.BillingAccount != account {
+		t.Fatalf("creator read account %q", got.BillingAccount)
+	}
+	for _, request := range []call{
+		{method: "GET", path: path, as: "other"},
+		{method: "GET", path: "/agents", as: "other"},
+		{method: "GET", path: path + "/revisions/1", as: "owner"},
+		{method: "GET", path: "/events", as: "owner"},
+	} {
+		got := s.do(t, request)
+		got.want(t, 200)
+		if bytes.Contains(got.body, []byte(account)) {
+			t.Fatalf("%s as %s disclosed the account: %s", request.path, request.as, got.body)
+		}
+	}
+	// A revision cannot change who pays.
+	if got := s.do(t, call{method: "PUT", path: path, as: "owner", key: "billing-revise", ifMatch: `"1"`, body: changed}); got.status != 400 {
+		t.Fatalf("revision naming an account = %d %s", got.status, got.body)
+	}
+
+	submit := s.submitBody()
+	submit.Agent, submit.Provider, submit.EnvironmentProvider = agent.ID, ids.ProviderID{}, ids.ProviderID{}
+	accepted := decodeInto[httpapi.SubmissionBody](t, s.do(t, call{method: "POST", path: "/tasks", as: "owner", key: "before-suspend", body: submit}), 201)
+
+	suspend := call{method: "POST", path: path + "/suspend", as: "owner", key: "suspend-1", ifMatch: `"1"`, body: struct{}{}}
+	foreign := suspend
+	foreign.as = "other"
+	if got := problemType(t, s.do(t, foreign), 403); got != "forbidden" {
+		t.Fatalf("suspend by another principal = %s", got)
+	}
+	for range 2 {
+		got := decodeInto[lifecycle.Agent](t, s.do(t, suspend), 200)
+		if got.State != lifecycle.AgentSuspended || got.Version != 2 || got.BillingAccount != account {
+			t.Fatalf("suspended agent = %+v", got)
+		}
+	}
+	if got := problemType(t, s.do(t, call{method: "POST", path: "/tasks", as: "owner", key: "while-suspended", body: submit}), 422); got != "no-agent" {
+		t.Fatalf("delegation to a suspended agent = %s", got)
+	}
+	if got := problemType(t, s.do(t, call{method: "POST", path: "/agents", as: "other", key: "name-held", body: s.agentBody("Coder")}), 409); got != "agent-name-taken" {
+		t.Fatalf("name of a suspended agent = %s", got)
+	}
+	other := decodeInto[lifecycle.Agent](t, s.do(t, call{method: "POST", path: "/agents", as: "owner", key: "second", body: s.agentBody("Second")}), 201)
+	if got := problemType(t, s.do(t, call{method: "PUT", path: "/agents/" + other.ID.String(), as: "owner", key: "rename", ifMatch: `"1"`, body: s.agentBody("Coder")}), 409); got != "agent-name-taken" {
+		t.Fatalf("rename to the name of a suspended agent = %s", got)
+	}
+	s.do(t, call{method: "GET", path: "/tasks/" + accepted.Task.ID.String(), as: "owner"}).want(t, 200)
+
+	resumed := decodeInto[lifecycle.Agent](t, s.do(t, call{method: "POST", path: path + "/resume", as: "owner", key: "resume-1", ifMatch: `"2"`, body: struct{}{}}), 200)
+	if resumed.State != lifecycle.AgentActive || resumed.Version != 3 || resumed.ID != agent.ID {
+		t.Fatalf("resumed agent = %+v", resumed)
+	}
+	if got := problemType(t, s.do(t, call{method: "POST", path: path + "/resume", as: "owner", key: "resume-2", ifMatch: `"3"`, body: struct{}{}}), 409); got != "refused" {
+		t.Fatalf("resume of an active agent = %s", got)
+	}
+	decodeInto[httpapi.SubmissionBody](t, s.do(t, call{method: "POST", path: "/tasks", as: "owner", key: "after-resume", body: submit}), 201)
+
+	suspend.key, suspend.ifMatch = "suspend-2", `"3"`
+	s.do(t, suspend).want(t, 200)
+	retired := decodeInto[lifecycle.Agent](t, s.do(t, call{method: "POST", path: path + "/retire", as: "owner", key: "retire-suspended", ifMatch: `"4"`, body: struct{}{}}), 200)
+	if retired.State != lifecycle.AgentRetired {
+		t.Fatalf("retired agent = %+v", retired)
+	}
+
+	// Neither a suspended agent nor an account survives a downgrade.
+	db, err := sql.Open("pgx", s.databaseURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+	migrator, err := migrations.NewProvider(db, migrations.Source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := migrator.ApplyVersion(s.ctx, 22, false); err == nil || !strings.Contains(err.Error(), "cannot downgrade while suspended agents or billing accounts exist") {
+		t.Fatalf("downgrade with an account = %v", err)
+	}
+	if _, err := s.pool.Exec(s.ctx, `update agent set billing_account = 'billing/other' where agent_id = $1`, agent.ID.String()); err == nil {
+		t.Fatal("the database let a billing account change")
+	}
+}
+
+// A binary rolled ahead of the suspension schema serves agents as before and
+// refuses what needs the migration (ADR-0011).
+func TestSurfaceAgentsBeforeTheSuspensionSchema(t *testing.T) {
+	s := newSurface(t)
+	s.registerRuntime(t)
+	db, err := sql.Open("pgx", s.databaseURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+	migrator, err := migrations.NewProvider(db, migrations.Source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := migrator.DownTo(s.ctx, 21); err != nil {
+		t.Fatal(err)
+	}
+	withAccount := httpapi.AgentCreateRequest{AgentRequest: s.agentBody("Coder"), BillingAccount: "billing/owner-1"}
+	if got := problemType(t, s.do(t, call{method: "POST", path: "/agents", as: "owner", key: "account", body: withAccount}), 503); got != "not-migrated" {
+		t.Fatalf("account before the migration = %s", got)
+	}
+	agent := decodeInto[lifecycle.Agent](t, s.do(t, call{method: "POST", path: "/agents", as: "owner", key: "plain", body: s.agentBody("Coder")}), 201)
+	path := "/agents/" + agent.ID.String()
+	s.do(t, call{method: "GET", path: path, as: "owner"}).want(t, 200)
+	for _, verb := range []string{"suspend", "resume"} {
+		if got := problemType(t, s.do(t, call{method: "POST", path: path + "/" + verb, as: "owner", key: verb, ifMatch: `"1"`, body: struct{}{}}), 503); got != "not-migrated" {
+			t.Fatalf("%s before the migration = %s", verb, got)
+		}
+	}
+	s.do(t, call{method: "POST", path: path + "/retire", as: "owner", key: "retire", ifMatch: `"1"`, body: struct{}{}}).want(t, 200)
 }
 
 // TestSurfaceAgentsBeforeTheMigration serves the API on the schema before

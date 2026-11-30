@@ -3,6 +3,7 @@ package httpapi
 import (
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/dac-plane/dac-plane/internal/application"
@@ -23,12 +24,14 @@ type SubmitTaskRequest struct {
 	// Agent, when set, delegates the task to that agent; the providers then
 	// default to its current revision's.
 	Agent               ids.AgentID      `json:"agent_id,omitzero"`
+	MessageID           string           `json:"message_id,omitempty"`
+	Context             ids.TaskID       `json:"context_id,omitzero"`
 	Provider            ids.ProviderID   `json:"provider_id,omitzero"`
 	EnvironmentProvider ids.ProviderID   `json:"environment_provider_id,omitzero"`
 	Objective           string           `json:"objective"`
 	AcceptanceCriteria  []string         `json:"acceptance_criteria"`
 	Demand              contracts.Demand `json:"demand,omitempty"`
-	Deadline            time.Time        `json:"deadline"`
+	Deadline            time.Time        `json:"deadline,omitzero"`
 	Unit                lifecycle.Unit   `json:"unit"`
 	Ceiling             uint64           `json:"ceiling"`
 	Amount              uint64           `json:"amount"`
@@ -39,6 +42,10 @@ type SubmitTaskRequest struct {
 func (r SubmitTaskRequest) Validate() error {
 	brief := lifecycle.ExecutionBrief{Objective: r.Objective, AcceptanceCriteria: r.AcceptanceCriteria}
 	switch {
+	case !r.Context.IsZero() && r.MessageID == "":
+		return fmt.Errorf("%w: context_id requires message_id", application.ErrInvalidCommand)
+	case r.MessageID != "" && (r.Agent.IsZero() || len(r.MessageID) > 256 || strings.ContainsRune(r.MessageID, 0)):
+		return fmt.Errorf("%w: message_id requires an agent and must be at most 256 bytes without NUL", application.ErrInvalidCommand)
 	case r.Provider.IsZero() && r.Agent.IsZero():
 		return fmt.Errorf("%w: provider_id is required without agent_id", application.ErrInvalidCommand)
 	case r.EnvironmentProvider.IsZero() && r.Agent.IsZero():
@@ -47,8 +54,8 @@ func (r SubmitTaskRequest) Validate() error {
 		return fmt.Errorf("%w: a valid objective and acceptance criteria are required", application.ErrInvalidCommand)
 	case r.Demand != "" && !slices.Contains(contracts.Demands(), r.Demand):
 		return fmt.Errorf("%w: unknown demand", application.ErrInvalidCommand)
-	case r.Deadline.IsZero():
-		return fmt.Errorf("%w: deadline is required", application.ErrInvalidCommand)
+	case r.Deadline.IsZero() && r.Agent.IsZero():
+		return fmt.Errorf("%w: deadline is required without agent_id", application.ErrInvalidCommand)
 	case r.Unit.Validate() != nil:
 		return fmt.Errorf("%w: malformed unit", application.ErrInvalidCommand)
 	case r.Ceiling == 0 || r.Ceiling > lifecycle.MaxAmount || r.Amount == 0 || r.Amount > lifecycle.MaxAmount:
@@ -206,6 +213,8 @@ type TaskBody struct {
 	OpenAttention []lifecycle.AttentionRequest `json:"open_attention"`
 	Challenge     *lifecycle.SpendChallenge    `json:"spend_challenge,omitempty"`
 	Revisions     []RevisionBody               `json:"revisions"`
+	History       []store.TaskInteraction      `json:"history,omitempty"`
+	Context       ids.TaskID                   `json:"context_id,omitzero"`
 }
 
 // RevisionBody is one result revision and its reviews.
@@ -219,7 +228,7 @@ func revisionBody(v application.RevisionView) RevisionBody {
 }
 
 func taskBody(v application.TaskView) TaskBody {
-	body := TaskBody{Task: v.Task, Attempt: v.Attempt, OpenAttention: nonNil(v.OpenAttention), Challenge: v.Challenge, Revisions: []RevisionBody{}}
+	body := TaskBody{Task: v.Task, Attempt: v.Attempt, OpenAttention: nonNil(v.OpenAttention), Challenge: v.Challenge, Revisions: []RevisionBody{}, History: v.History, Context: v.Context}
 	for _, revision := range v.Revisions {
 		body.Revisions = append(body.Revisions, revisionBody(revision))
 	}
@@ -366,6 +375,23 @@ func (r AgentRequest) profile() lifecycle.AgentProfile {
 		Name: r.Name, Role: r.Role, Instructions: r.Instructions,
 		Provider: r.Provider, EnvironmentProvider: r.EnvironmentProvider,
 	}
+}
+
+// AgentCreateRequest is the body of POST /agents: the profile and, fixed for
+// the agent's life, who pays for it (ADR-0030).
+type AgentCreateRequest struct {
+	AgentRequest
+	BillingAccount string `json:"billing_account,omitempty"`
+}
+
+// Validate reports whether the profile and account are within their bounds.
+func (r AgentCreateRequest) Validate() error {
+	if r.BillingAccount != "" {
+		if err := lifecycle.ValidateBillingAccount(r.BillingAccount); err != nil {
+			return fmt.Errorf("%w: %w", application.ErrInvalidCommand, err)
+		}
+	}
+	return r.AgentRequest.Validate()
 }
 
 // AgentListBody is a tenant's agents.

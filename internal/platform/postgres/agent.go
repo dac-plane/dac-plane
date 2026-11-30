@@ -3,6 +3,7 @@ package postgres
 import (
 	"context"
 	"errors"
+	"time"
 
 	"github.com/dac-plane/dac-plane/internal/ids"
 	"github.com/dac-plane/dac-plane/internal/lifecycle"
@@ -13,20 +14,25 @@ import (
 // delegation to an agent, and serves everything else (ADR-0011).
 const agentSchemaVersion = 17
 
+// suspensionSchemaVersion is the first schema with suspended agents and billing
+// accounts (ADR-0030).
+const suspensionSchemaVersion = 22
+
 var (
 	// ErrSchemaUnavailable reports an operation the database's schema does
 	// not support yet. Nothing is written; it succeeds once the migration
 	// that adds it has run.
 	ErrSchemaUnavailable = errors.New("not available until the database is migrated")
-	// ErrAgentNameTaken reports a name another active agent of the tenant
-	// already holds.
-	ErrAgentNameTaken = errors.New("an active agent of this tenant already has this name")
+	// ErrAgentNameTaken reports a name another agent of the tenant that is
+	// not retired already holds.
+	ErrAgentNameTaken = errors.New("an agent of this tenant already has this name")
 )
 
 const agentActiveNameIndex = "agent_active_name"
 
 const agentColumns = `agent_id::text, tenant_id::text, created_by::text, name, role, coalesce(instructions, ''),
-	provider_id::text, environment_provider_id::text, revision, state, version, created_at, updated_at`
+	provider_id::text, environment_provider_id::text, revision, state, version, created_at, updated_at,
+	coalesce(to_jsonb(agent)->>'billing_account', '')`
 
 func requireAgentSchema(ctx context.Context, q Querier) error {
 	version, err := SchemaVersion(ctx, q)
@@ -34,6 +40,17 @@ func requireAgentSchema(ctx context.Context, q Querier) error {
 		return err
 	}
 	if version < agentSchemaVersion {
+		return ErrSchemaUnavailable
+	}
+	return nil
+}
+
+func requireSuspensionSchema(ctx context.Context, q Querier) error {
+	version, err := SchemaVersion(ctx, q)
+	if err != nil {
+		return err
+	}
+	if version < suspensionSchemaVersion {
 		return ErrSchemaUnavailable
 	}
 	return nil
@@ -57,14 +74,24 @@ func InsertAgent(ctx context.Context, u *UnitOfWork, agent lifecycle.Agent, revi
 	if err := requireAgentSchema(ctx, u); err != nil {
 		return lifecycle.Agent{}, false, err
 	}
-	inserted, err := insertReturning(ctx, u, `
-		insert into agent (tenant_id, agent_id, created_by, name, role, instructions, provider_id, environment_provider_id,
-		                   revision, state, version, created_at, updated_at)
-		values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
+	columns := `tenant_id, agent_id, created_by, name, role, instructions, provider_id, environment_provider_id,
+		revision, state, version, created_at, updated_at`
+	values := `$1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13`
+	args := []any{
 		agent.Tenant.String(), agent.ID.String(), agent.CreatedBy.String(), agent.Name, agent.Role, textOrNil(agent.Instructions),
 		agent.Provider.String(), agent.EnvironmentProvider.String(),
 		int64(agent.Revision), string(agent.State), int64(agent.Version), agent.CreatedAt, agent.UpdatedAt,
-	)
+	}
+	// An agent without an account is written as before, so it is created on
+	// the earlier schema too (ADR-0011).
+	if agent.BillingAccount != "" {
+		if err := requireSuspensionSchema(ctx, u); err != nil {
+			return lifecycle.Agent{}, false, err
+		}
+		columns, values = columns+`, billing_account`, values+`, $14`
+		args = append(args, agent.BillingAccount)
+	}
+	inserted, err := insertReturning(ctx, u, `insert into agent (`+columns+`) values (`+values+`)`, args...)
 	if err != nil {
 		return lifecycle.Agent{}, false, err
 	}
@@ -78,7 +105,8 @@ func InsertAgent(ctx context.Context, u *UnitOfWork, agent lifecycle.Agent, revi
 		// database stores them at microsecond precision.
 		equal := stored.Tenant == agent.Tenant && stored.CreatedBy == agent.CreatedBy &&
 			stored.AgentProfile == agent.AgentProfile && stored.Revision == agent.Revision &&
-			stored.State == agent.State && stored.Version == agent.Version
+			stored.State == agent.State && stored.Version == agent.Version &&
+			stored.BillingAccount == agent.BillingAccount
 		return replayResult(lifecycle.Agent{}, stored, loadErr, equal)
 	}
 	if err := insertAgentRevision(ctx, u, revision); err != nil {
@@ -208,7 +236,7 @@ func ReviseAgent(ctx context.Context, u *UnitOfWork, tenant ids.TenantID, id ids
 	if next.Name != agent.Name {
 		var taken bool
 		if err := u.QueryRow(ctx, `
-			select exists (select 1 from agent where tenant_id = $1 and name = $2 and state = 'active' and agent_id <> $3)`,
+			select exists (select 1 from agent where tenant_id = $1 and name = $2 and state <> 'retired' and agent_id <> $3)`,
 			tenant.String(), next.Name, id.String()).Scan(&taken); err != nil {
 			return lifecycle.Agent{}, false, err
 		}
@@ -238,17 +266,41 @@ func ReviseAgent(ctx context.Context, u *UnitOfWork, tenant ids.TenantID, id ids
 	return next, false, nil
 }
 
+// SuspendAgent stops new delegation to an agent at the expected version until
+// it is resumed, and records audit and durable event rows.
+func SuspendAgent(ctx context.Context, u *UnitOfWork, tenant ids.TenantID, id ids.AgentID, tr Transition) (lifecycle.Agent, bool, error) {
+	if err := requireSuspensionSchema(ctx, u); err != nil {
+		return lifecycle.Agent{}, false, err
+	}
+	return moveAgent(ctx, u, tenant, id, lifecycle.AgentSuspend, lifecycle.Agent.Suspend, tr)
+}
+
+// ResumeAgent admits new delegation to a suspended agent at the expected
+// version, and records audit and durable event rows.
+func ResumeAgent(ctx context.Context, u *UnitOfWork, tenant ids.TenantID, id ids.AgentID, tr Transition) (lifecycle.Agent, bool, error) {
+	if err := requireSuspensionSchema(ctx, u); err != nil {
+		return lifecycle.Agent{}, false, err
+	}
+	return moveAgent(ctx, u, tenant, id, lifecycle.AgentResume, lifecycle.Agent.Resume, tr)
+}
+
 // RetireAgent stops new delegation to an agent at the expected version and
 // records audit and durable event rows. Its revisions and tasks are kept.
 func RetireAgent(ctx context.Context, u *UnitOfWork, tenant ids.TenantID, id ids.AgentID, tr Transition) (lifecycle.Agent, bool, error) {
-	agent, committed, err := lockAgentForTransition(ctx, u, tenant, id, lifecycle.AgentRetire, tr)
+	return moveAgent(ctx, u, tenant, id, lifecycle.AgentRetire, lifecycle.Agent.Retire, tr)
+}
+
+// moveAgent applies a change of state alone.
+func moveAgent(ctx context.Context, u *UnitOfWork, tenant ids.TenantID, id ids.AgentID, event lifecycle.AgentEvent,
+	apply func(lifecycle.Agent, ids.PrincipalID, uint64, time.Time) (lifecycle.Agent, lifecycle.Change, error), tr Transition) (lifecycle.Agent, bool, error) {
+	agent, committed, err := lockAgentForTransition(ctx, u, tenant, id, event, tr)
 	if err != nil {
 		return lifecycle.Agent{}, false, err
 	}
 	if committed && tr.Actor.Principal == agent.CreatedBy {
 		return agent, true, nil
 	}
-	next, change, err := agent.Retire(tr.Actor.Principal, tr.ExpectedVersion, tr.At)
+	next, change, err := apply(agent, tr.Actor.Principal, tr.ExpectedVersion, tr.At)
 	if err != nil {
 		return refuseAgent(ctx, u, agent, err, tr)
 	}
@@ -324,7 +376,8 @@ func scanAgent(row interface{ Scan(...any) error }) (lifecycle.Agent, error) {
 	var agent lifecycle.Agent
 	var idText, tenantText, creatorText, providerText, environmentText, state string
 	err := row.Scan(&idText, &tenantText, &creatorText, &agent.Name, &agent.Role, &agent.Instructions,
-		&providerText, &environmentText, &agent.Revision, &state, &agent.Version, &agent.CreatedAt, &agent.UpdatedAt)
+		&providerText, &environmentText, &agent.Revision, &state, &agent.Version, &agent.CreatedAt, &agent.UpdatedAt,
+		&agent.BillingAccount)
 	if err != nil {
 		if isNoRows(err) {
 			return lifecycle.Agent{}, ErrNotFound

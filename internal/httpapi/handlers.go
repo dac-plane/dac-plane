@@ -2,7 +2,9 @@ package httpapi
 
 import (
 	"context"
+	"fmt"
 	"net/http"
+	"strconv"
 
 	"github.com/dac-plane/dac-plane/internal/application"
 	"github.com/dac-plane/dac-plane/internal/identity"
@@ -21,6 +23,7 @@ func (a *API) submitTask(w http.ResponseWriter, r *http.Request, actor identity.
 	}
 	submission, err := application.Submit(r.Context(), a.pool, application.SubmitTask{
 		Command: cmd, At: a.options.Now(), Agent: body.Agent, Provider: body.Provider, EnvironmentProvider: body.EnvironmentProvider, Demand: body.Demand, Deadline: body.Deadline,
+		MessageID: body.MessageID, Context: body.Context,
 		Brief: lifecycle.ExecutionBrief{Objective: body.Objective, AcceptanceCriteria: body.AcceptanceCriteria},
 		Unit:  body.Unit, Ceiling: body.Ceiling, Amount: body.Amount, Spend: body.Spend,
 	})
@@ -38,7 +41,19 @@ func (a *API) getTask(w http.ResponseWriter, r *http.Request, actor identity.Aut
 	if err != nil {
 		return err
 	}
-	view, err := application.GetTask(r.Context(), a.pool, actor, task)
+	var view application.TaskView
+	if values, exists := r.URL.Query()["history_limit"]; exists {
+		if len(values) != 1 {
+			return fmt.Errorf("%w: history_limit accepts one value", application.ErrInvalidCommand)
+		}
+		limit, parseErr := strconv.Atoi(values[0])
+		if parseErr != nil {
+			return fmt.Errorf("%w: invalid history_limit", application.ErrInvalidCommand)
+		}
+		view, err = application.GetTaskWithHistory(r.Context(), a.pool, actor, task, limit)
+	} else {
+		view, err = application.GetTask(r.Context(), a.pool, actor, task)
+	}
 	if err != nil {
 		return err
 	}

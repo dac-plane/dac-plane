@@ -170,6 +170,22 @@ jobs:
       - name: Run security and lifecycle integration tests under race
         run: just test-security-race
 
+  kubernetes:
+    name: Kubernetes environment qualification
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up tools
+        uses: ./.github/actions/setup
+        with:
+          just-version: ${{ env.JUST_VERSION }}
+
+      - name: Qualify the Kubernetes adapter
+        run: just test-kubernetes-qualification
+
   vulnerabilities:
     name: Go vulnerabilities
     runs-on: ubuntu-latest

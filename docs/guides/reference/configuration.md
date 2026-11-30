@@ -1,6 +1,6 @@
 # Configuration reference
 
-Every dac-plane process is configured through environment variables. Secrets never go in a variable's value: a
+dac-plane and its adapters are configured through environment variables. Secrets never go in a variable's value: a
 variable ending in `_FILE` names a file that holds the secret, so it can come from the platform's secret mechanism,
 such as a Compose or Kubernetes secret mounted as a file.
 
@@ -22,6 +22,8 @@ use.
 | `DAC_TLS_CERT_FILE` | to serve | | PEM certificate chain served by the Surface API, the adapter endpoint and a non-loopback operations listener. |
 | `DAC_TLS_KEY_FILE` | to serve | | PEM private key for `DAC_TLS_CERT_FILE`. |
 | `DAC_SURFACE_ADDR` | no | `:8443` | Listen address of the Surface API, as `host:port`. |
+| `DAC_A2A_PUBLIC_ORIGIN` | no | | HTTPS origin of the deployed A2A surface. Enables `Link` discovery on active agent record responses. |
+| `DAC_SURFACE_PROVISIONER_PRINCIPALS` | for a scoped orchestrator | | Comma-separated service principal UUIDs limited to agent provisioning and delegated task routes. Set the same list on every Surface API replica before enabling the principals' OIDC bindings. |
 | `DAC_ADAPTER_ADDR` | no | `:9443` | Listen address of the adapter endpoint, as `host:port`. |
 | `DAC_OPS_ADDR` | no | `127.0.0.1:8081` | Listen address of the operations listener (health and readiness). On loopback it serves plain HTTP; on any other address it serves TLS. |
 | `DAC_CONNECTOR_GATEWAY_URL` | no | | Runtime-reachable HTTPS `/connectors/mcp` endpoint; enable with the signing key. |
@@ -30,9 +32,22 @@ use.
 | `DAC_ARTIFACT_DOWNLOAD_CA_FILE` | no | system roots | PEM bundle of the roots that sign those origins' certificates. When set, it replaces the system roots. Requires `DAC_ARTIFACT_DOWNLOAD_ORIGINS`. |
 | `DAC_DEPLOYMENT` | no | `production` | `production` or `development`. Production refuses an identity configuration that trusts a development issuer. |
 
+## dac-a2a-surface
+
+The [A2A surface](../use/a2a-surface.md) reads these command-line flags.
+
+| Flag | Required | Default | Meaning |
+|---|---|---|---|
+| `-listen` | no | `127.0.0.1:8444` | HTTPS listener address. Choose a reachable bind address when running in a container. |
+| `-public-origin` | yes | | HTTPS origin advertised in agent cards and artifact links. |
+| `-surface-origin` | yes | | HTTPS origin of the public Surface API. The surface sends the caller's bearer to this origin. |
+| `-surface-ca-file` | no | system roots | PEM bundle of additional roots for the Surface API certificate. |
+| `-tls-cert-file` | yes | | PEM certificate chain for the A2A listener. |
+| `-tls-key-file` | yes | | PEM private key for the listener certificate. |
+
 ## Every adapter
 
-`dac-codex-adapter`, `dac-e2b-adapter`, `dac-s3-adapter` and `dac-github-adapter` all read these. An adapter authenticates with either
+`dac-codex-adapter`, `dac-e2b-adapter`, `dac-s3-adapter`, `dac-github-adapter` and `dac-kubernetes-adapter` all read these. An adapter authenticates with either
 `DAC_ADAPTER_TOKEN_FILE` or the four client-credentials variables.
 
 | Variable | Required | Default | Meaning |
@@ -75,6 +90,22 @@ The environment adapter for E2B sandboxes.
 | `DAC_E2B_STATE` | yes | | Path of the adapter's persistent journal file. |
 | `DAC_E2B_SANDBOX_TIMEOUT` | no | `1h` | How long a sandbox may live before E2B stops it. The Hobby plan allows up to `1h`, the Pro plan up to `24h`; a longer value fails every provision. |
 | `DAC_ENVIRONMENT_ATTACH_KEY_FILE` | no | | File holding the key shared with the runtime adapter. When set, each sandbox starts an exec-server the runtime adapter attaches to, which needs a template that includes it. |
+
+## dac-kubernetes-adapter
+
+The [Kubernetes environment adapter](../deploy/kubernetes-environments.md) runs one exec-server pod per attempt.
+
+| Variable | Required | Default | Meaning |
+|---|---|---|---|
+| `DAC_KUBE_NAMESPACE` | yes | | Dedicated namespace for attempt pods, their services, and the network policy. |
+| `DAC_KUBE_RUNTIME_NAMESPACE` | yes | | Namespace of the runtime adapter pods allowed to reach the exec server. |
+| `DAC_KUBE_RUNTIME_CLASS` | yes | | RuntimeClass of the environment pods. |
+| `DAC_KUBE_IMAGE` | yes | | Digest-pinned image containing a compatible Codex exec server and workspace tools. |
+| `DAC_KUBE_EXEC_PROXY_IMAGE` | yes | | Digest of the `dac-kubernetes-adapter` image used as the exec server's TLS sidecar. |
+| `DAC_KUBE_EXEC_TLS_SECRET` | yes | | TLS secret in the environment namespace. Only the sidecar mounts it. |
+| `DAC_KUBE_PROXY` | yes | | Stable HTTP proxy IP and TCP port, such as `10.0.1.20:3128`. |
+| `DAC_KUBE_STATE` | yes | | Persistent journal file on a writable volume. |
+| `DAC_ENVIRONMENT_ATTACH_KEY_FILE` | yes | | File holding at least 32 bytes of key material shared with the runtime adapter. |
 
 ## dac-s3-adapter
 

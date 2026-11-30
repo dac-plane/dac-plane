@@ -18,6 +18,7 @@ import (
 	"log/slog"
 	"math"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -69,15 +70,22 @@ type Options struct {
 	// artifact records are served and their content answers
 	// artifact-unavailable.
 	ArtifactDownloads *ArtifactFetcher
+	// A2APublicOrigin enables agent card discovery links for active records.
+	A2APublicOrigin string
+	// ProvisionerPrincipals restricts dedicated service principals to the
+	// routes required for agent provisioning and delegated work.
+	ProvisionerPrincipals []ids.PrincipalID
 }
 
 // API is the Surface API handler.
 type API struct {
-	pool    *pgxpool.Pool
-	auth    Authenticator
-	logger  *slog.Logger
-	options Options
-	mux     *http.ServeMux
+	pool         *pgxpool.Pool
+	auth         Authenticator
+	logger       *slog.Logger
+	options      Options
+	provisioners map[ids.PrincipalID]bool
+	a2a          *url.URL
+	mux          *http.ServeMux
 }
 
 // New returns the Surface API.
@@ -98,6 +106,18 @@ func New(pool *pgxpool.Pool, auth Authenticator, logger *slog.Logger, options Op
 		options.StreamLifetime = 10 * time.Minute
 	}
 	api := &API{pool: pool, auth: auth, logger: logger, options: options, mux: http.NewServeMux()}
+	api.provisioners = make(map[ids.PrincipalID]bool, len(options.ProvisionerPrincipals))
+	for _, principal := range options.ProvisionerPrincipals {
+		api.provisioners[principal] = true
+	}
+	if options.A2APublicOrigin != "" {
+		origin, err := url.Parse(options.A2APublicOrigin)
+		if err != nil || origin.Scheme != "https" || origin.Hostname() == "" || origin.User != nil ||
+			(origin.Path != "" && origin.EscapedPath() != "/") || origin.RawQuery != "" || origin.ForceQuery || origin.Fragment != "" {
+			return nil, errors.New("DAC_A2A_PUBLIC_ORIGIN must be a plain HTTPS origin")
+		}
+		api.a2a = origin
+	}
 	for _, route := range api.routes() {
 		api.mux.Handle(route.pattern, route.handler)
 	}
@@ -126,30 +146,32 @@ func (a *API) Routes() []string {
 
 func (a *API) routes() []route {
 	return []route{
-		{"GET " + prefix + "/tasks", a.authenticated(a.listTasks)},
+		{"GET " + prefix + "/tasks", a.provisionerRoute(a.listTasks)},
 		{"GET " + prefix + "/providers", a.authenticated(a.listProviders)},
-		{"POST " + prefix + "/tasks", a.authenticated(a.submitTask)},
-		{"GET " + prefix + "/tasks/{task}", a.authenticated(a.getTask)},
+		{"POST " + prefix + "/tasks", a.provisionerRoute(a.submitTask)},
+		{"GET " + prefix + "/tasks/{task}", a.provisionerRoute(a.getTask)},
 		{"POST " + prefix + "/tasks/{task}/spend-assertions", a.authenticated(a.assertSpend)},
-		{"POST " + prefix + "/tasks/{task}/cancel", a.authenticated(a.cancelTask)},
-		{"POST " + prefix + "/tasks/{task}/reviews", a.authenticated(a.reviewResult)},
+		{"POST " + prefix + "/tasks/{task}/cancel", a.provisionerRoute(a.cancelTask)},
+		{"POST " + prefix + "/tasks/{task}/reviews", a.provisionerRoute(a.reviewResult)},
 		{"GET " + prefix + "/tasks/{task}/attempts/{attempt}", a.authenticated(a.getAttempt)},
 		{"GET " + prefix + "/tasks/{task}/revisions/{revision}", a.authenticated(a.getRevision)},
-		{"GET " + prefix + "/tasks/{task}/artifacts/{artifact}", a.authenticated(a.getArtifact)},
-		{"GET " + prefix + "/tasks/{task}/artifacts/{artifact}/content", a.authenticated(a.getArtifactContent)},
-		{"GET " + prefix + "/tasks/{task}/events", a.authenticated(a.taskEvents)},
+		{"GET " + prefix + "/tasks/{task}/artifacts/{artifact}", a.provisionerRoute(a.getArtifact)},
+		{"GET " + prefix + "/tasks/{task}/artifacts/{artifact}/content", a.provisionerRoute(a.getArtifactContent)},
+		{"GET " + prefix + "/tasks/{task}/events", a.provisionerRoute(a.taskEvents)},
 		{"GET " + prefix + "/attention", a.authenticated(a.listAttention)},
-		{"GET " + prefix + "/attention/{attention}", a.authenticated(a.getAttention)},
-		{"GET " + prefix + "/attention/{attention}/connector-call", a.authenticated(a.getConnectorProposal)},
-		{"GET " + prefix + "/attention/{attention}/question", a.authenticated(a.getQuestion)},
-		{"POST " + prefix + "/attention/{attention}/decisions", a.authenticated(a.decide)},
+		{"GET " + prefix + "/attention/{attention}", a.provisionerRoute(a.getAttention)},
+		{"GET " + prefix + "/attention/{attention}/connector-call", a.provisionerRoute(a.getConnectorProposal)},
+		{"GET " + prefix + "/attention/{attention}/question", a.provisionerRoute(a.getQuestion)},
+		{"POST " + prefix + "/attention/{attention}/decisions", a.provisionerRoute(a.decide)},
 		{"GET " + prefix + "/events", a.authenticated(a.tenantEvents)},
-		{"POST " + prefix + "/agents", a.authenticated(a.createAgent)},
-		{"GET " + prefix + "/agents", a.authenticated(a.listAgents)},
-		{"GET " + prefix + "/agents/{agent}", a.authenticated(a.getAgent)},
-		{"PUT " + prefix + "/agents/{agent}", a.authenticated(a.reviseAgent)},
-		{"POST " + prefix + "/agents/{agent}/retire", a.authenticated(a.retireAgent)},
-		{"GET " + prefix + "/agents/{agent}/revisions/{revision}", a.authenticated(a.getAgentRevision)},
+		{"POST " + prefix + "/agents", a.provisionerRoute(a.createAgent)},
+		{"GET " + prefix + "/agents", a.provisionerRoute(a.listAgents)},
+		{"GET " + prefix + "/agents/{agent}", a.provisionerRoute(a.getAgent)},
+		{"PUT " + prefix + "/agents/{agent}", a.provisionerRoute(a.reviseAgent)},
+		{"POST " + prefix + "/agents/{agent}/suspend", a.provisionerRoute(a.suspendAgent)},
+		{"POST " + prefix + "/agents/{agent}/resume", a.provisionerRoute(a.resumeAgent)},
+		{"POST " + prefix + "/agents/{agent}/retire", a.provisionerRoute(a.retireAgent)},
+		{"GET " + prefix + "/agents/{agent}/revisions/{revision}", a.provisionerRoute(a.getAgentRevision)},
 		{"POST " + prefix + "/migration-passes", a.authenticated(a.createMigration)},
 		{"GET " + prefix + "/migration-passes/{migration}", a.authenticated(a.getMigration)},
 		{"POST " + prefix + "/migration-passes/{migration}/preview", a.authenticated(a.previewMigration)},
@@ -176,9 +198,17 @@ func (a *API) routes() []route {
 // an error for the API to map, after writing nothing.
 type handlerFunc func(w http.ResponseWriter, r *http.Request, actor identity.AuthorizationContext) error
 
-// authenticated authenticates the bearer token for the tenant in the path.
-// Every authentication failure is the same 401.
 func (a *API) authenticated(next handlerFunc) http.Handler {
+	return a.authenticate(next, false)
+}
+
+// provisionerRoute opts a route into the dedicated service principal's scope.
+func (a *API) provisionerRoute(next handlerFunc) http.Handler {
+	return a.authenticate(next, true)
+}
+
+// authenticate validates the bearer before applying any route restriction.
+func (a *API) authenticate(next handlerFunc, allowProvisioner bool) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		tenant, err := ids.Parse[ids.Tenant](r.PathValue("tenant"))
 		if err != nil {
@@ -198,6 +228,11 @@ func (a *API) authenticated(next handlerFunc) http.Handler {
 				return
 			}
 			a.problem(w, r, errUnauthenticated)
+			return
+		}
+		principal := actor.Principal()
+		if a.provisioners[principal.ID] && (!allowProvisioner || principal.Kind != identity.PrincipalService) {
+			a.problem(w, r, application.ErrUnauthorized)
 			return
 		}
 		if err := next(w, r, actor); err != nil {

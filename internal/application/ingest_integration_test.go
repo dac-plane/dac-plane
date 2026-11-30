@@ -342,6 +342,33 @@ func TestEventEnvironmentObservationsKeepTheNewest(t *testing.T) {
 	}
 }
 
+func TestEventFailedEnvironmentFailsTheAttempt(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, lifecycle.HarnessLive)
+	s := f.submit(t, f.submitCommand("n-1"))
+	if _, attempt := f.states(t, s); attempt != lifecycle.AttemptProvisioning {
+		t.Fatalf("attempt = %s, want provisioning before the environment is observed", attempt)
+	}
+	// The environment reported the resource Failed before it ever reached
+	// readiness (image startup failure, exec-server exit, or an expired
+	// activeDeadlineSeconds). That is a definite provisioning failure: it must
+	// fail the Attempt rather than leave it waiting for readiness.
+	got := f.ingestEnvironmentNow(t, f.environmentEvent(s, s.Attempt.EnvironmentOperation, simulator.RowsFrame(false,
+		row(1, contracts.EntryEnvironmentObserved, contracts.EnvironmentObserved{
+			ResourceRef: "box-1", State: lifecycle.RunFailed, Sequence: 1, ObservedAt: f.at,
+		}),
+	)))
+	if got.Refused != 0 || got.Applied != 1 {
+		t.Fatalf("ingestion = %+v, want the failed observation applied", got)
+	}
+	if task, attempt := f.states(t, s); task != lifecycle.TaskFailed || attempt != lifecycle.AttemptFailed {
+		t.Fatalf("failed environment states = %s/%s, want failed/failed", task, attempt)
+	}
+	if got := f.reservation(t, s); got.State != lifecycle.ReservationReleased {
+		t.Fatalf("reservation = %s, want released on failed provisioning", got.State)
+	}
+}
+
 func TestEventRehydrationReplaysWithoutRepeating(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t, lifecycle.HarnessLive)

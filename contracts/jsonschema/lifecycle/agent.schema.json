@@ -18,14 +18,15 @@
     "provider_id": { "$ref": "../identity/common.schema.json#/$defs/uuidv7" },
     "environment_provider_id": { "$ref": "../identity/common.schema.json#/$defs/uuidv7" },
     "revision": { "$ref": "../identity/common.schema.json#/$defs/generation" },
-    "state": { "enum": ["active", "retired"] },
+    "billing_account": { "$ref": "common.schema.json#/$defs/billingAccount" },
+    "state": { "enum": ["active", "suspended", "retired"] },
     "version": { "$ref": "../identity/common.schema.json#/$defs/generation" },
     "created_at": { "$ref": "../identity/common.schema.json#/$defs/timestamp" },
     "updated_at": { "$ref": "../identity/common.schema.json#/$defs/timestamp" }
   },
   "$defs": {
     "event": {
-      "enum": ["revise", "retire"]
+      "enum": ["revise", "suspend", "resume", "retire"]
     }
   }
 }

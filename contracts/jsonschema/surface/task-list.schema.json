@@ -11,6 +11,13 @@
       "maxItems": 200,
       "items": { "$ref": "../lifecycle/task.schema.json" }
     },
-    "next_cursor": { "type": "string", "pattern": "^[A-Za-z0-9_-]+$", "maxLength": 128 }
+    "next_cursor": { "type": "string", "pattern": "^[A-Za-z0-9_-]+$", "maxLength": 128 },
+    "contexts": {
+      "description": "Task IDs mapped to their conversation's first task ID, when requested. Omitted entries use their own task ID.",
+      "type": "object",
+      "propertyNames": { "$ref": "../identity/common.schema.json#/$defs/uuidv7" },
+      "additionalProperties": { "$ref": "../identity/common.schema.json#/$defs/uuidv7" }
+    },
+    "total": { "type": "integer", "minimum": 0 }
   }
 }

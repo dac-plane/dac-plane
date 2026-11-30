@@ -114,11 +114,12 @@ const (
 	RunRunning    RunState = "running"
 	RunHibernated RunState = "hibernated"
 	RunUnknown    RunState = "unknown"
+	RunFailed     RunState = "failed"
 )
 
 // RunStates lists every RunState.
 func RunStates() []RunState {
-	return []RunState{RunAbsent, RunStarting, RunRunning, RunHibernated, RunUnknown}
+	return []RunState{RunAbsent, RunStarting, RunRunning, RunHibernated, RunUnknown, RunFailed}
 }
 
 // EnvironmentObservation records a provider's report of a bound environment

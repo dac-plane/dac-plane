@@ -1,8 +1,11 @@
 package httpapi
 
 import (
+	"context"
 	"net/http"
 	"strconv"
+
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/dac-plane/dac-plane/internal/application"
 	"github.com/dac-plane/dac-plane/internal/identity"
@@ -19,18 +22,18 @@ func (a *API) createAgent(w http.ResponseWriter, r *http.Request, actor identity
 	if err != nil {
 		return err
 	}
-	body, err := decodeLimited[AgentRequest](r, maxAgentBodyBytes)
+	body, err := decodeLimited[AgentCreateRequest](r, maxAgentBodyBytes)
 	if err != nil {
 		return err
 	}
 	agent, err := application.CreateAgent(r.Context(), a.pool, application.CreateAgentCommand{
-		Command: cmd, At: a.options.Now(), Profile: body.profile(),
+		Command: cmd, At: a.options.Now(), Profile: body.profile(), BillingAccount: body.BillingAccount,
 	})
 	if err != nil {
 		return err
 	}
 	w.Header().Set("Location", "/v1/tenants/"+actor.Tenant().String()+"/agents/"+agent.ID.String())
-	writeAgent(w, http.StatusCreated, agent)
+	a.writeAgent(w, http.StatusCreated, agent)
 	return nil
 }
 
@@ -52,7 +55,7 @@ func (a *API) getAgent(w http.ResponseWriter, r *http.Request, actor identity.Au
 	if err != nil {
 		return err
 	}
-	writeAgent(w, http.StatusOK, agent)
+	a.writeAgent(w, http.StatusOK, agent)
 	return nil
 }
 
@@ -77,13 +80,26 @@ func (a *API) reviseAgent(w http.ResponseWriter, r *http.Request, actor identity
 	if err != nil {
 		return err
 	}
-	writeAgent(w, http.StatusOK, agent)
+	a.writeAgent(w, http.StatusOK, agent)
 	return nil
 }
 
-// retireAgent stops new delegation to the agent. If-Match carries the agent
-// version.
+// suspendAgent, resumeAgent and retireAgent change the agent's state alone.
+// If-Match carries the agent version.
+func (a *API) suspendAgent(w http.ResponseWriter, r *http.Request, actor identity.AuthorizationContext) error {
+	return a.changeAgentState(w, r, actor, application.SuspendAgent)
+}
+
+func (a *API) resumeAgent(w http.ResponseWriter, r *http.Request, actor identity.AuthorizationContext) error {
+	return a.changeAgentState(w, r, actor, application.ResumeAgent)
+}
+
 func (a *API) retireAgent(w http.ResponseWriter, r *http.Request, actor identity.AuthorizationContext) error {
+	return a.changeAgentState(w, r, actor, application.RetireAgent)
+}
+
+func (a *API) changeAgentState(w http.ResponseWriter, r *http.Request, actor identity.AuthorizationContext,
+	run func(context.Context, *pgxpool.Pool, application.AgentStateCommand) (lifecycle.Agent, error)) error {
 	id, err := pathID[ids.Agent](r, "agent")
 	if err != nil {
 		return err
@@ -95,13 +111,11 @@ func (a *API) retireAgent(w http.ResponseWriter, r *http.Request, actor identity
 	if _, err := decode[EmptyCommandRequest](r); err != nil {
 		return err
 	}
-	agent, err := application.RetireAgent(r.Context(), a.pool, application.RetireAgentCommand{
-		Command: cmd, Agent: id, At: a.options.Now(),
-	})
+	agent, err := run(r.Context(), a.pool, application.AgentStateCommand{Command: cmd, Agent: id, At: a.options.Now()})
 	if err != nil {
 		return err
 	}
-	writeAgent(w, http.StatusOK, agent)
+	a.writeAgent(w, http.StatusOK, agent)
 	return nil
 }
 
@@ -123,7 +137,12 @@ func (a *API) getAgentRevision(w http.ResponseWriter, r *http.Request, actor ide
 	return nil
 }
 
-func writeAgent(w http.ResponseWriter, status int, agent lifecycle.Agent) {
+func (a *API) writeAgent(w http.ResponseWriter, status int, agent lifecycle.Agent) {
 	w.Header().Set("ETag", etag(agent.Version))
+	if a.a2a != nil && agent.State != lifecycle.AgentRetired {
+		card := *a.a2a
+		card.Path = "/a2a/v1/tenants/" + agent.Tenant.String() + "/agents/" + agent.ID.String() + "/.well-known/agent-card.json"
+		w.Header().Set("Link", `<`+card.String()+`>; rel="https://dac-plane.dev/relations/a2a-agent-card"`)
+	}
 	writeJSON(w, status, agent)
 }

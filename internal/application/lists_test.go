@@ -12,16 +12,16 @@ func TestAFilteredPageKeepsOnlyTasksStillInThatState(t *testing.T) {
 	running := lifecycle.Task{State: lifecycle.TaskRunning}
 	succeeded := lifecycle.Task{State: lifecycle.TaskSucceeded}
 	for name, tc := range map[string]struct {
-		task  lifecycle.Task
-		state lifecycle.TaskState
-		want  bool
+		task   lifecycle.Task
+		states []lifecycle.TaskState
+		want   bool
 	}{
-		"no filter keeps any task":       {succeeded, "", true},
-		"still running":                  {running, lifecycle.TaskRunning, true},
-		"moved on to succeeded":          {succeeded, lifecycle.TaskRunning, false},
-		"moved into the requested state": {succeeded, lifecycle.TaskSucceeded, true},
+		"no filter keeps any task":     {succeeded, nil, true},
+		"still running":                {running, []lifecycle.TaskState{lifecycle.TaskRunning}, true},
+		"moved on to succeeded":        {succeeded, []lifecycle.TaskState{lifecycle.TaskRunning}, false},
+		"moved into a requested state": {succeeded, []lifecycle.TaskState{lifecycle.TaskRunning, lifecycle.TaskSucceeded}, true},
 	} {
-		if got := matchesState(tc.task, tc.state); got != tc.want {
+		if got := matchesState(tc.task, tc.states); got != tc.want {
 			t.Errorf("%s: matchesState() = %v, want %v", name, got, tc.want)
 		}
 	}

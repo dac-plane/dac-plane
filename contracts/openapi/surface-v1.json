@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "dac-plane Surface API",
-    "version": "1.4.0",
+    "version": "1.5.0",
     "description": "Surface API v1 (ADR-0007). Commands map one-to-one onto application commands; mutating requests require Idempotency-Key, and commands that change an existing record require If-Match with its ETag. Errors are RFC 9457 problems."
   },
   "security": [
@@ -27,10 +27,22 @@
             "$ref": "#/components/parameters/TaskAgent"
           },
           {
+            "$ref": "#/components/parameters/TaskContext"
+          },
+          {
+            "$ref": "#/components/parameters/TaskIncludeContexts"
+          },
+          {
             "$ref": "#/components/parameters/TaskLimit"
           },
           {
             "$ref": "#/components/parameters/TaskCursor"
+          },
+          {
+            "$ref": "#/components/parameters/TaskUpdatedAfter"
+          },
+          {
+            "$ref": "#/components/parameters/TaskIncludeTotal"
           }
         ],
         "responses": {
@@ -61,7 +73,7 @@
       "post": {
         "operationId": "submitTask",
         "summary": "Submit a task",
-        "description": "With agent_id the task is delegated to that active agent and records the revision current at submission; providers the body omits come from that revision. Delegation to a missing or retired agent is refused with 422, and with 503 until the database is migrated.",
+        "description": "With agent_id the task is delegated to that active agent and records the revision current at submission; providers the body omits come from that revision. An optional message_id keeps the original identifier. Supply context_id to attach the task to an existing conversation with the same tenant, owner and agent. Unknown or inaccessible contexts return 404. Delegation to a missing or retired agent is refused with 422. Features that require a pending database migration return 503.",
         "parameters": [
           {
             "$ref": "#/components/parameters/Tenant"
@@ -139,6 +151,9 @@
           },
           {
             "$ref": "#/components/parameters/Task"
+          },
+          {
+            "$ref": "#/components/parameters/TaskHistoryLimit"
           }
         ],
         "responses": {
@@ -165,6 +180,9 @@
           },
           "404": {
             "$ref": "#/components/responses/Problem404"
+          },
+          "422": {
+            "$ref": "#/components/responses/Problem422"
           },
           "500": {
             "$ref": "#/components/responses/Problem500"
@@ -1074,7 +1092,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "../jsonschema/surface/agent-request.schema.json"
+                "$ref": "../jsonschema/surface/agent-create-request.schema.json"
               }
             }
           }
@@ -1090,6 +1108,9 @@
               }
             },
             "headers": {
+              "Link": {
+                "$ref": "#/components/headers/AgentCardLink"
+              },
               "ETag": {
                 "$ref": "#/components/headers/ETag"
               },
@@ -1178,6 +1199,9 @@
               }
             },
             "headers": {
+              "Link": {
+                "$ref": "#/components/headers/AgentCardLink"
+              },
               "ETag": {
                 "$ref": "#/components/headers/ETag"
               }
@@ -1228,6 +1252,151 @@
         "responses": {
           "200": {
             "description": "The agent at its new revision.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "../jsonschema/lifecycle/agent.schema.json"
+                }
+              }
+            },
+            "headers": {
+              "Link": {
+                "$ref": "#/components/headers/AgentCardLink"
+              },
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Problem409"
+          },
+          "412": {
+            "$ref": "#/components/responses/Problem412"
+          },
+          "422": {
+            "$ref": "#/components/responses/Problem422"
+          },
+          "428": {
+            "$ref": "#/components/responses/Problem428"
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        }
+      }
+    },
+    "/v1/tenants/{tenant}/agents/{agent}/suspend": {
+      "post": {
+        "operationId": "suspendAgent",
+        "summary": "Suspend an agent",
+        "description": "Stops new delegation and new connection grants until the agent is resumed. Accepted work continues; cancel a task to stop it. The agent keeps its name. Only the principal that created the agent suspends it. If-Match carries the agent version.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Tenant"
+          },
+          {
+            "$ref": "#/components/parameters/Agent"
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          },
+          {
+            "$ref": "#/components/parameters/IfMatch"
+          }
+        ],
+        "requestBody": {
+          "$ref": "#/components/requestBodies/EmptyCommand"
+        },
+        "responses": {
+          "200": {
+            "description": "The suspended agent.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "../jsonschema/lifecycle/agent.schema.json"
+                }
+              }
+            },
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Problem409"
+          },
+          "412": {
+            "$ref": "#/components/responses/Problem412"
+          },
+          "422": {
+            "$ref": "#/components/responses/Problem422"
+          },
+          "428": {
+            "$ref": "#/components/responses/Problem428"
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        }
+      }
+    },
+    "/v1/tenants/{tenant}/agents/{agent}/resume": {
+      "post": {
+        "operationId": "resumeAgent",
+        "summary": "Resume an agent",
+        "description": "Admits new delegation to a suspended agent again. Only the principal that created the agent resumes it. If-Match carries the agent version.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Tenant"
+          },
+          {
+            "$ref": "#/components/parameters/Agent"
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          },
+          {
+            "$ref": "#/components/parameters/IfMatch"
+          }
+        ],
+        "requestBody": {
+          "$ref": "#/components/requestBodies/EmptyCommand"
+        },
+        "responses": {
+          "200": {
+            "description": "The active agent.",
             "content": {
               "application/json": {
                 "schema": {
@@ -2183,6 +2352,16 @@
           "$ref": "../jsonschema/identity/common.schema.json#/$defs/uuidv7"
         }
       },
+      "TaskHistoryLimit": {
+        "name": "history_limit",
+        "in": "query",
+        "description": "Maximum number of recent task interactions to include. Available only to the task owner.",
+        "schema": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 10
+        }
+      },
       "Attempt": {
         "name": "attempt",
         "in": "path",
@@ -2267,13 +2446,27 @@
           "$ref": "../jsonschema/surface/event.schema.json#/$defs/cursor"
         }
       },
+      "TaskUpdatedAfter": {
+        "name": "updated_after",
+        "in": "query",
+        "description": "Only tasks last updated at or after this timestamp.",
+        "schema": { "type": "string", "format": "date-time" }
+      },
+      "TaskIncludeTotal": {
+        "name": "include_total",
+        "in": "query",
+        "description": "Include the number of visible tasks matching the filters before cursor pagination.",
+        "schema": { "type": "boolean", "default": false }
+      },
       "TaskState": {
         "name": "state",
         "in": "query",
         "required": false,
-        "description": "Only tasks in this state.",
+        "description": "Only tasks in one of these states. Repeat the query parameter for additional states.",
         "schema": {
-          "enum": ["draft", "queued", "running", "waiting_input", "verifying", "ready_for_review", "cancelling", "succeeded", "failed", "rejected", "cancelled"]
+          "type": "array",
+          "maxItems": 11,
+          "items": { "enum": ["draft", "queued", "running", "waiting_input", "verifying", "ready_for_review", "cancelling", "succeeded", "failed", "rejected", "cancelled"] }
         }
       },
       "TaskAgent": {
@@ -2284,6 +2477,20 @@
         "schema": {
           "$ref": "../jsonschema/identity/common.schema.json#/$defs/uuidv7"
         }
+      },
+      "TaskContext": {
+        "name": "context",
+        "in": "query",
+        "required": false,
+        "description": "Only tasks in the conversation identified by its first task ID.",
+        "schema": {"$ref": "../jsonschema/identity/common.schema.json#/$defs/uuidv7"}
+      },
+      "TaskIncludeContexts": {
+        "name": "include_contexts",
+        "in": "query",
+        "required": false,
+        "description": "Include conversation IDs for tasks whose conversation began with a different task.",
+        "schema": {"type": "boolean", "default": false}
       },
       "TaskLimit": {
         "name": "limit",
@@ -2355,6 +2562,12 @@
       }
     },
     "headers": {
+      "AgentCardLink": {
+        "description": "Optional RFC 8288 link with relation https://dac-plane.dev/relations/a2a-agent-card. Served for active agents when an A2A public origin is configured.",
+        "schema": {
+          "type": "string"
+        }
+      },
       "ETag": {
         "description": "Strong entity tag carrying the record version.",
         "schema": {

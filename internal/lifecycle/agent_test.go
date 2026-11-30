@@ -148,6 +148,55 @@ func TestRetiredAgentAcceptsNoChange(t *testing.T) {
 	testRejectCode(t, err, RejectTerminalState)
 }
 
+func TestSuspendedAgentIsResumedOrRetired(t *testing.T) {
+	agent, _ := newAgent(t)
+	_, _, err := agent.Resume(agent.CreatedBy, agent.Version, testNow)
+	testRejectCode(t, err, RejectInvalidTransition)
+	_, _, err = agent.Suspend(newID[ids.Principal](t), agent.Version, testNow)
+	testRejectCode(t, err, RejectUnauthorizedActor)
+
+	suspended, change, err := agent.Suspend(agent.CreatedBy, agent.Version, testNow)
+	if err != nil || suspended.State != AgentSuspended || suspended.Version != 2 || suspended.Revision != 1 || change.To != string(AgentSuspended) {
+		t.Fatalf("Suspend() = %+v, %+v, %v", suspended, change, err)
+	}
+	_, _, err = suspended.Suspend(agent.CreatedBy, suspended.Version, testNow)
+	testRejectCode(t, err, RejectInvalidTransition)
+	revised, _, _, err := suspended.Revise(agent.CreatedBy, newAgentProfile(t), suspended.Version, testNow)
+	if err != nil || revised.State != AgentSuspended {
+		t.Fatalf("Revise() of a suspended agent = %+v, %v", revised, err)
+	}
+	resumed, _, err := revised.Resume(agent.CreatedBy, revised.Version, testNow)
+	if err != nil || resumed.State != AgentActive || resumed.Version != 4 || resumed.Validate() != nil {
+		t.Fatalf("Resume() = %+v, %v", resumed, err)
+	}
+	if retired, _, err := suspended.Retire(agent.CreatedBy, suspended.Version, testNow); err != nil || retired.State != AgentRetired {
+		t.Fatalf("Retire() of a suspended agent = %+v, %v", retired, err)
+	}
+}
+
+func TestBillingAccountIsBoundedAndReadByTheCreator(t *testing.T) {
+	agent, _ := newAgent(t)
+	for _, account := range []string{"a", "Tenant_1.team:cost/center-9", strings.Repeat("a", MaxBillingAccountBytes)} {
+		agent.BillingAccount = account
+		if err := agent.Validate(); err != nil {
+			t.Fatalf("account %q: %v", account, err)
+		}
+	}
+	for _, account := range []string{"with space", "someone@example.com", "caf\u00e9", "line\nbreak", strings.Repeat("a", MaxBillingAccountBytes+1)} {
+		agent.BillingAccount = account
+		if err := agent.Validate(); !errors.Is(err, ErrInvalid) {
+			t.Fatalf("account %q: error = %v, want ErrInvalid", account, err)
+		}
+	}
+	agent.BillingAccount = "cost-center"
+	if got := agent.VisibleTo(agent.CreatedBy); got.BillingAccount != "cost-center" {
+		t.Fatalf("creator sees %q", got.BillingAccount)
+	}
+	if got := agent.VisibleTo(newID[ids.Principal](t)); got.BillingAccount != "" {
+		t.Fatalf("another principal sees %q", got.BillingAccount)
+	}
+}
+
 func TestTaskAgentReferenceIsValidated(t *testing.T) {
 	agent, _ := newAgent(t)
 	task := newTask(t)

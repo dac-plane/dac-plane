@@ -81,7 +81,7 @@ jobs:
     strategy:
       fail-fast: true
       matrix:
-        target: [dac-plane, dac-codex-adapter, dac-e2b-adapter, dac-s3-adapter]
+        target: [dac-plane, dac-codex-adapter, dac-e2b-adapter, dac-s3-adapter, dac-a2a-surface, dac-kubernetes-adapter]
         arch: [amd64, arm64]
         include:
           - arch: amd64
@@ -175,7 +175,7 @@ jobs:
     strategy:
       fail-fast: true
       matrix:
-        target: [dac-plane, dac-codex-adapter, dac-e2b-adapter, dac-s3-adapter]
+        target: [dac-plane, dac-codex-adapter, dac-e2b-adapter, dac-s3-adapter, dac-a2a-surface, dac-kubernetes-adapter]
     env:
       VERSION: ${{ needs.identify.outputs.version }}
       REPOSITORY: ${{ needs.identify.outputs.namespace }}/${{ matrix.target }}

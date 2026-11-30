@@ -1,0 +1,48 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: dac-plane-environments
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny
+  namespace: dac-plane-environments
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: dac-kubernetes-adapter
+  namespace: dac-plane
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: dac-kubernetes-adapter
+  namespace: dac-plane-environments
+rules:
+  - apiGroups: [""]
+    resources: ["pods", "services"]
+    verbs: ["get", "create", "delete"]
+  - apiGroups: ["networking.k8s.io"]
+    resources: ["networkpolicies"]
+    verbs: ["get", "create"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: dac-kubernetes-adapter
+  namespace: dac-plane-environments
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: dac-kubernetes-adapter
+subjects:
+  - kind: ServiceAccount
+    name: dac-kubernetes-adapter
+    namespace: dac-plane

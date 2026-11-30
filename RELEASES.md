@@ -42,6 +42,7 @@ Only the latest release receives fixes. No support objective has been establishe
 |---|---|
 | dac-plane image | `ghcr.io/dac-plane/dac-plane` |
 | Adapter images | `ghcr.io/dac-plane/dac-codex-adapter`, `dac-e2b-adapter`, `dac-s3-adapter` |
+| A2A surface image | `ghcr.io/dac-plane/dac-a2a-surface` when listed in the release manifest |
 | Adapter kit | Go module `github.com/dac-plane/dac-plane/adapterkit` |
 | Image digests, SBOMs, provenance, scan results, Compose stack, contracts | Assets of each [GitHub Release](https://github.com/dac-plane/dac-plane/releases) |
 | Release notes | [docs/releases](docs/releases/README.md), repeated on the GitHub Release |

@@ -3,6 +3,8 @@ package application
 import (
 	"context"
 	"fmt"
+	"slices"
+	"time"
 
 	"github.com/dac-plane/dac-plane/internal/contracts"
 	"github.com/dac-plane/dac-plane/internal/identity"
@@ -23,9 +25,12 @@ type TaskCursor = store.TaskPosition
 
 // TaskQuery selects a page of the tasks a principal may read.
 type TaskQuery struct {
-	// State and Agent narrow the listing when set.
-	State lifecycle.TaskState
-	Agent ids.AgentID
+	States          []lifecycle.TaskState
+	Agent           ids.AgentID
+	UpdatedAfter    time.Time
+	IncludeTotal    bool
+	Context         ids.TaskID
+	IncludeContexts bool
 	// After continues the listing after the last task of the page before.
 	After *TaskCursor
 	// Limit is the page size, DefaultTaskPage when zero.
@@ -35,8 +40,10 @@ type TaskQuery struct {
 // TaskPage is one page of tasks, newest first by creation. Next is where the
 // following page starts, nil on the last page.
 type TaskPage struct {
-	Tasks []lifecycle.Task
-	Next  *TaskCursor
+	Tasks    []lifecycle.Task
+	Next     *TaskCursor
+	Total    *int64
+	Contexts map[string]string
 }
 
 // ListTasks lists the tasks the actor may read: its own, or the tenant's for a
@@ -50,14 +57,24 @@ func ListTasks(ctx context.Context, pool *pgxpool.Pool, actor identity.Authoriza
 	if limit < 1 || limit > MaxTaskPage {
 		return TaskPage{}, fmt.Errorf("%w: a page holds 1 to %d tasks", ErrInvalidCommand, MaxTaskPage)
 	}
-	if query.State != "" && !containsState(query.State) {
-		return TaskPage{}, fmt.Errorf("%w: unknown task state", ErrInvalidCommand)
+	for _, state := range query.States {
+		if !slices.Contains(lifecycle.TaskStates(), state) {
+			return TaskPage{}, fmt.Errorf("%w: unknown task state", ErrInvalidCommand)
+		}
 	}
 	page := TaskPage{Tasks: []lifecycle.Task{}}
 	err := read(ctx, pool, actor, func(r *reader) error {
+		filter := store.TaskFilter{Owner: r.owner(), States: query.States, Agent: query.Agent, UpdatedAfter: query.UpdatedAfter,
+			Context: query.Context, IncludeContexts: query.IncludeContexts}
+		if query.IncludeTotal {
+			total, err := store.CountTasks(ctx, r.uow, r.principal.Tenant, filter)
+			if err != nil {
+				return err
+			}
+			page.Total = &total
+		}
 		// One more than a page tells whether another follows.
-		positions, err := store.ListTaskPositions(ctx, r.uow, r.principal.Tenant,
-			store.TaskFilter{Owner: r.owner(), State: query.State, Agent: query.Agent}, query.After, limit+1)
+		positions, err := store.ListTaskPositions(ctx, r.uow, r.principal.Tenant, filter, query.After, limit+1)
 		if err != nil {
 			return err
 		}
@@ -74,10 +91,16 @@ func ListTasks(ctx context.Context, pool *pgxpool.Pool, actor identity.Authoriza
 			// worker may have moved the task between them: it is returned only
 			// if it still matches what was asked for, so a page can hold fewer
 			// tasks than the limit but never one the filter excludes.
-			if !matchesState(task, query.State) {
+			if !matchesState(task, query.States) || task.UpdatedAt.Before(query.UpdatedAfter) {
 				continue
 			}
 			page.Tasks = append(page.Tasks, task)
+			if query.IncludeContexts && !position.Context.IsZero() && position.Context != task.ID {
+				if page.Contexts == nil {
+					page.Contexts = make(map[string]string)
+				}
+				page.Contexts[task.ID.String()] = position.Context.String()
+			}
 		}
 		if more {
 			last := positions[len(positions)-1]
@@ -88,19 +111,8 @@ func ListTasks(ctx context.Context, pool *pgxpool.Pool, actor identity.Authoriza
 	return page, err
 }
 
-// matchesState reports whether the task is in the state asked for, any state
-// when none is.
-func matchesState(task lifecycle.Task, state lifecycle.TaskState) bool {
-	return state == "" || task.State == state
-}
-
-func containsState(state lifecycle.TaskState) bool {
-	for _, s := range lifecycle.TaskStates() {
-		if s == state {
-			return true
-		}
-	}
-	return false
+func matchesState(task lifecycle.Task, states []lifecycle.TaskState) bool {
+	return len(states) == 0 || slices.Contains(states, task.State)
 }
 
 // ProviderListing is a provider a surface may name when creating an agent or

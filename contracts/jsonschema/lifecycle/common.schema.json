@@ -2,6 +2,11 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "Shared lifecycle contract definitions",
   "$defs": {
+    "billingAccount": {
+      "description": "Who pays for an agent, in its creator's vocabulary. Read by the creator only.",
+      "type": "string",
+      "pattern": "^[A-Za-z0-9._:/-]{1,128}$"
+    },
     "agentName": {
       "description": "An agent's display name: one line with no surrounding space, unique among a tenant's active agents.",
       "type": "string",
