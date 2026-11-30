@@ -377,6 +377,23 @@ func (r AgentRequest) profile() lifecycle.AgentProfile {
 	}
 }
 
+// AgentCreateRequest is the body of POST /agents: the profile and, fixed for
+// the agent's life, who pays for it (ADR-0030).
+type AgentCreateRequest struct {
+	AgentRequest
+	BillingAccount string `json:"billing_account,omitempty"`
+}
+
+// Validate reports whether the profile and account are within their bounds.
+func (r AgentCreateRequest) Validate() error {
+	if r.BillingAccount != "" {
+		if err := lifecycle.ValidateBillingAccount(r.BillingAccount); err != nil {
+			return fmt.Errorf("%w: %w", application.ErrInvalidCommand, err)
+		}
+	}
+	return r.AgentRequest.Validate()
+}
+
 // AgentListBody is a tenant's agents.
 type AgentListBody struct {
 	Agents []lifecycle.Agent `json:"agents"`

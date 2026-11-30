@@ -168,6 +168,8 @@ func (a *API) routes() []route {
 		{"GET " + prefix + "/agents", a.provisionerRoute(a.listAgents)},
 		{"GET " + prefix + "/agents/{agent}", a.provisionerRoute(a.getAgent)},
 		{"PUT " + prefix + "/agents/{agent}", a.provisionerRoute(a.reviseAgent)},
+		{"POST " + prefix + "/agents/{agent}/suspend", a.provisionerRoute(a.suspendAgent)},
+		{"POST " + prefix + "/agents/{agent}/resume", a.provisionerRoute(a.resumeAgent)},
 		{"POST " + prefix + "/agents/{agent}/retire", a.provisionerRoute(a.retireAgent)},
 		{"GET " + prefix + "/agents/{agent}/revisions/{revision}", a.provisionerRoute(a.getAgentRevision)},
 		{"POST " + prefix + "/migration-passes", a.authenticated(a.createMigration)},

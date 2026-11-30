@@ -27,8 +27,9 @@ The surface forwards each caller's Surface API bearer to that configured origin.
 agents in its bound tenant. Retiring an agent removes its card from discovery.
 
 Set `DAC_A2A_PUBLIC_ORIGIN` on dac-plane to the same value as `-public-origin` to discover the card
-from an active agent response. The `Link` header uses the relation
-`https://dac-plane.dev/relations/a2a-agent-card`.
+from an agent response. The `Link` header uses the relation
+`https://dac-plane.dev/relations/a2a-agent-card`. A suspended agent keeps its card, so its existing tasks stay
+reachable; only retiring removes it from discovery.
 
 ## Read a card and task
 

@@ -27,17 +27,18 @@ agent=$(curl -fsS "${api[@]}" "${auth[@]}" -X POST "$base/agents" \
 
 | Field | Rules |
 |---|---|
-| `name` | One line, 1 to 100 characters. Unique among the tenant's active agents; a taken name is `409 agent-name-taken`. |
+| `name` | One line, 1 to 100 characters. Unique among the tenant's non-retired agents; a taken name is `409 agent-name-taken`. |
 | `role` | What the agent is for, 1 to 1000 characters. |
 | `instructions` | Optional standing instructions, up to 20000 characters. |
 | `provider_id`, `environment_provider_id` | The default runtime and environment. Both must be registered for the tenant (`422 no-runtime-provider`, `no-environment-provider`). |
+| `billing_account` | Optional. Who pays for the agent, in your vocabulary, 1 to 128 characters of `A-Z`, `a-z`, `0-9` and `._:/-`. Fixed at creation and read by the creator only ([ADR-0030](https://github.com/dac-plane/dac-plane/blob/main/docs/adr/0030-orchestrator-agents-suspend-billing-account.md)). |
 
 The response is the agent with `revision` 1 and `version` 1, and its `ETag` is the version.
 
-## Read, revise and retire
+## Read, revise, suspend, resume and retire
 
 Every principal of the tenant can read its agents. `GET /agents` lists them all, retired ones included;
-`GET /agents/{agent}` reads one.
+`GET /agents/{agent}` reads one. A billing account appears only to the principal that created the agent.
 
 Only the principal that created an agent can change it. A revision replaces the whole profile and carries the version
 you read in `If-Match`:
@@ -51,7 +52,12 @@ curl -fsS "${api[@]}" "${auth[@]}" -X PUT "$base/agents/$agent" \
 ```
 
 Each revision is kept: `GET /agents/{agent}/revisions/{revision}` reads the profile a task was delegated to.
-`revision` counts profile changes and `version` counts every change, so retiring advances `version` alone.
+`revision` counts profile changes and `version` counts every change, so suspending, resuming and retiring advance
+`version` alone.
+
+`POST /agents/{agent}/suspend`, with `If-Match`, stops new tasks from being delegated to the agent until it is
+resumed. Work already accepted continues; its card and existing tasks stay served. A suspended agent keeps its name,
+and it can still be revised. `POST /agents/{agent}/resume` admits new delegation again.
 
 `POST /agents/{agent}/retire`, with `If-Match`, stops new tasks from being delegated to the agent. Its revisions and
 its tasks stay readable, and its name is free for a new agent.
@@ -75,7 +81,8 @@ payload. Use the current agent's ETag for revisions and retirement. The bound pr
 those writes. Other principals in the same tenant may read the agent, so give an orchestrator that needs isolation
 its own tenant.
 
-`active` means the record can be named in a task submission. For A2A routing, an orchestrator also needs an agent-card
+`active` or `suspended` means the record can be served as an A2A agent-card and its existing tasks reachable; a
+suspended agent takes no new work. For A2A routing, an orchestrator also needs an agent-card
 URL and a reachable A2A endpoint. See [Deploy an A2A surface](a2a-surface.md).
 
 ## Delegate a task
@@ -97,8 +104,8 @@ task=$(curl -fsS "${api[@]}" "${auth[@]}" -X POST "$base/tasks" \
 
 The task records the agent and the revision it had at submission, as `agent` on the task:
 `{"agent_id": "...", "revision": 2}`. That revision is kept through rework and harness migration, so revising the agent
-later never changes work already delegated. The task's audit entries carry the same agent and revision. A missing or
-retired agent is `422 no-agent`.
+later never changes work already delegated. The task's audit entries carry the same agent and revision. A missing,
+suspended or retired agent is `422 no-agent`.
 
 ## What the runtime receives
 
@@ -123,6 +130,7 @@ aborts before the restart is sent and the task's attempt fails, as for any abort
 
 ## During an upgrade
 
-Agents need schema version 17. A binary rolled ahead of its migration answers agent writes and delegation with
+Agents need schema version 17. Suspension, resumption and billing accounts need schema version 22. A binary rolled
+ahead of its migration answers agent writes and delegation with
 `503 not-migrated` and reads of an agent with `404`, while tasks without an agent work as before. Run the migration,
 then retry. See [Upgrade and roll back](../operate/index.md#10-upgrade-and-roll-back) for the order.

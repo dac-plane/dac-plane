@@ -64,6 +64,8 @@ func TestAuthenticatedAgentCardTracksCurrentRevision(t *testing.T) {
 			upstreamAgent(w, "Reviewer", "active", 1)
 		case revision.Load() == 2:
 			upstreamAgent(w, "Second name", "active", 2)
+		case revision.Load() == 3:
+			upstreamAgent(w, "Second name", "suspended", 2)
 		default:
 			upstreamAgent(w, "Second name", "retired", 2)
 		}
@@ -108,7 +110,12 @@ func TestAuthenticatedAgentCardTracksCurrentRevision(t *testing.T) {
 			}
 		}
 	}
+	// A suspended agent keeps its card, so its existing tasks stay reachable.
 	revision.Store(3)
+	if res := request(h, "GET", cardPath, "owner", "", ""); res.Code != http.StatusOK {
+		t.Fatalf("suspended card = %d %s", res.Code, res.Body)
+	}
+	revision.Store(4)
 	if res := request(h, "GET", cardPath, "owner", "", ""); res.Code != http.StatusNotFound {
 		t.Fatalf("retired card = %d %s", res.Code, res.Body)
 	}

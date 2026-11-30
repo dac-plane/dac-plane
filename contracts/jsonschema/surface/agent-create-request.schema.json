@@ -1,0 +1,33 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "AgentCreateRequest",
+  "description": "Body of POST /v1/tenants/{tenant}/agents: the agent's whole profile and, optionally, who pays for it, which is fixed at creation.",
+  "type": "object",
+  "required": [
+    "name",
+    "role",
+    "provider_id",
+    "environment_provider_id"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "name": {
+      "$ref": "../lifecycle/common.schema.json#/$defs/agentName"
+    },
+    "role": {
+      "$ref": "../lifecycle/common.schema.json#/$defs/agentRole"
+    },
+    "instructions": {
+      "$ref": "../lifecycle/common.schema.json#/$defs/agentInstructions"
+    },
+    "provider_id": {
+      "$ref": "../identity/common.schema.json#/$defs/uuidv7"
+    },
+    "environment_provider_id": {
+      "$ref": "../identity/common.schema.json#/$defs/uuidv7"
+    },
+    "billing_account": {
+      "$ref": "../lifecycle/common.schema.json#/$defs/billingAccount"
+    }
+  }
+}

@@ -54,7 +54,11 @@ func TestSurfaceProvisionerPrincipalScope(t *testing.T) {
 	s.do(t, call{method: http.MethodGet, path: taskPath, as: service}).want(t, http.StatusOK)
 	s.do(t, call{method: http.MethodGet, path: taskPath, as: "other"}).want(t, http.StatusNotFound)
 	s.do(t, call{method: http.MethodGet, path: taskPath + "/events", as: service}).want(t, http.StatusOK)
-	s.do(t, call{method: http.MethodPost, path: path + "/retire", as: service, key: "retire-agent", ifMatch: updated.header.Get("ETag"), body: struct{}{}}).want(t, http.StatusOK)
+	latest := updated
+	for _, verb := range []string{"suspend", "resume", "retire"} {
+		latest = s.do(t, call{method: http.MethodPost, path: path + "/" + verb, as: service, key: verb + "-agent", ifMatch: latest.header.Get("ETag"), body: struct{}{}})
+		latest.want(t, http.StatusOK)
+	}
 	for _, route := range []call{
 		{method: http.MethodGet, path: "/providers"},
 		{method: http.MethodGet, path: "/events"},
@@ -88,12 +92,14 @@ func TestSurfaceAgentCardDiscoveryLink(t *testing.T) {
 	revised.want(t, http.StatusOK)
 	read := s.do(t, call{method: "GET", path: path, as: "owner"})
 	read.want(t, http.StatusOK)
-	for _, active := range []reply{created, revised, read} {
+	suspended := s.do(t, call{method: "POST", path: path + "/suspend", as: "owner", key: "suspend", ifMatch: read.header.Get("ETag"), body: struct{}{}})
+	suspended.want(t, http.StatusOK)
+	for _, active := range []reply{created, revised, read, suspended} {
 		if got := active.header.Get("Link"); got != want {
 			t.Fatalf("card link = %q, want %q", got, want)
 		}
 	}
-	retired := s.do(t, call{method: "POST", path: path + "/retire", as: "owner", key: "retire", ifMatch: read.header.Get("ETag"), body: struct{}{}})
+	retired := s.do(t, call{method: "POST", path: path + "/retire", as: "owner", key: "retire", ifMatch: suspended.header.Get("ETag"), body: struct{}{}})
 	retired.want(t, http.StatusOK)
 	readRetired := s.do(t, call{method: "GET", path: path, as: "owner"})
 	readRetired.want(t, http.StatusOK)

@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "AgentRequest",
-  "description": "Body of POST /v1/tenants/{tenant}/agents and PUT /v1/tenants/{tenant}/agents/{agent}: the agent's whole profile. A revision replaces it as a whole. It holds no model identifier, credential or tool list.",
+  "description": "Body of PUT /v1/tenants/{tenant}/agents/{agent}, and the profile part of creation: the agent's whole profile. A revision replaces it as a whole. It holds no model identifier, credential or tool list.",
   "type": "object",
   "required": [
     "name",

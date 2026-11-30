@@ -17,17 +17,19 @@ import (
 )
 
 // Agents (ADR-0020) are tenant records: every principal of the tenant reads
-// them, and the principal that created one revises or retires it.
+// them, and the principal that created one revises, suspends, resumes or retires it.
 
 const (
-	commandCreateAgent = "create_agent"
-	commandReviseAgent = "revise_agent"
-	commandRetireAgent = "retire_agent"
+	commandCreateAgent  = "create_agent"
+	commandReviseAgent  = "revise_agent"
+	commandSuspendAgent = "suspend_agent"
+	commandResumeAgent  = "resume_agent"
+	commandRetireAgent  = "retire_agent"
 )
 
 var (
 	// ErrNoAgent reports a submission naming an agent that does not exist in
-	// the tenant or is retired.
+	// the tenant, or is suspended or retired.
 	ErrNoAgent = errors.New("no active agent with the selected id")
 	// ErrNoRuntime reports a default runtime provider that is not registered
 	// for this tenant.
@@ -45,6 +47,8 @@ type CreateAgentCommand struct {
 	Command
 	At      time.Time
 	Profile lifecycle.AgentProfile
+	// BillingAccount optionally names who pays for the agent (ADR-0030).
+	BillingAccount string
 }
 
 // ReviseAgentCommand replaces an agent's profile. ExpectedVersion is the agent
@@ -56,9 +60,9 @@ type ReviseAgentCommand struct {
 	Profile lifecycle.AgentProfile
 }
 
-// RetireAgentCommand stops new delegation to an agent. ExpectedVersion is the agent
-// version the retirement was based on.
-type RetireAgentCommand struct {
+// AgentStateCommand suspends, resumes or retires an agent. ExpectedVersion is
+// the agent version the change was based on.
+type AgentStateCommand struct {
 	Command
 	Agent ids.AgentID
 	At    time.Time
@@ -68,9 +72,10 @@ type agentPayload struct {
 	Agent           string                 `json:"agent,omitempty"`
 	ExpectedVersion uint64                 `json:"expected_version,omitempty"`
 	Profile         lifecycle.AgentProfile `json:"profile"`
+	BillingAccount  string                 `json:"billing_account,omitempty"`
 }
 
-type retireAgentPayload struct {
+type agentStatePayload struct {
 	Agent           string `json:"agent"`
 	ExpectedVersion uint64 `json:"expected_version"`
 }
@@ -85,7 +90,7 @@ func CreateAgent(ctx context.Context, pool *pgxpool.Pool, cmd CreateAgentCommand
 	if cmd.At.IsZero() {
 		return lifecycle.Agent{}, fmt.Errorf("%w: a command time is required", ErrInvalidCommand)
 	}
-	digest, err := fingerprint(commandCreateAgent, agentPayload{Profile: cmd.Profile})
+	digest, err := fingerprint(commandCreateAgent, agentPayload{Profile: cmd.Profile, BillingAccount: cmd.BillingAccount})
 	if err != nil {
 		return lifecycle.Agent{}, err
 	}
@@ -101,6 +106,12 @@ func CreateAgent(ctx context.Context, pool *pgxpool.Pool, cmd CreateAgentCommand
 		agent, revision, err := lifecycle.NewAgent(id, principal.Tenant, principal.ID, cmd.Profile, cmd.At)
 		if err != nil {
 			return nil, err
+		}
+		if cmd.BillingAccount != "" {
+			agent.BillingAccount = cmd.BillingAccount
+			if err := agent.Validate(); err != nil {
+				return nil, err
+			}
 		}
 		if _, _, err := store.InsertAgent(ctx, u.uow, agent, revision); err != nil {
 			return nil, err
@@ -145,9 +156,26 @@ func ReviseAgent(ctx context.Context, pool *pgxpool.Pool, cmd ReviseAgentCommand
 	}))
 }
 
+// SuspendAgent runs the command. A replay with the same nonce and payload
+// returns the agent as the suspension left it.
+func SuspendAgent(ctx context.Context, pool *pgxpool.Pool, cmd AgentStateCommand) (lifecycle.Agent, error) {
+	return changeAgentState(ctx, pool, cmd, commandSuspendAgent, lifecycle.AgentSuspend, store.SuspendAgent)
+}
+
+// ResumeAgent runs the command. A replay with the same nonce and payload
+// returns the agent as the resumption left it.
+func ResumeAgent(ctx context.Context, pool *pgxpool.Pool, cmd AgentStateCommand) (lifecycle.Agent, error) {
+	return changeAgentState(ctx, pool, cmd, commandResumeAgent, lifecycle.AgentResume, store.ResumeAgent)
+}
+
 // RetireAgent runs the command. A replay with the same nonce and payload returns
 // the agent as the retirement left it.
-func RetireAgent(ctx context.Context, pool *pgxpool.Pool, cmd RetireAgentCommand) (lifecycle.Agent, error) {
+func RetireAgent(ctx context.Context, pool *pgxpool.Pool, cmd AgentStateCommand) (lifecycle.Agent, error) {
+	return changeAgentState(ctx, pool, cmd, commandRetireAgent, lifecycle.AgentRetire, store.RetireAgent)
+}
+
+func changeAgentState(ctx context.Context, pool *pgxpool.Pool, cmd AgentStateCommand, kind string, event lifecycle.AgentEvent,
+	apply func(context.Context, *store.UnitOfWork, ids.TenantID, ids.AgentID, store.Transition) (lifecycle.Agent, bool, error)) (lifecycle.Agent, error) {
 	cmd.At = cmd.At.UTC().Truncate(time.Microsecond)
 	if err := cmd.Command.validate(false); err != nil {
 		return lifecycle.Agent{}, err
@@ -155,22 +183,22 @@ func RetireAgent(ctx context.Context, pool *pgxpool.Pool, cmd RetireAgentCommand
 	if cmd.At.IsZero() || cmd.Agent.IsZero() {
 		return lifecycle.Agent{}, fmt.Errorf("%w: an agent and a command time are required", ErrInvalidCommand)
 	}
-	digest, err := fingerprint(commandRetireAgent, retireAgentPayload{Agent: cmd.Agent.String(), ExpectedVersion: cmd.ExpectedVersion})
+	digest, err := fingerprint(kind, agentStatePayload{Agent: cmd.Agent.String(), ExpectedVersion: cmd.ExpectedVersion})
 	if err != nil {
 		return lifecycle.Agent{}, err
 	}
-	return agentResult(execute(ctx, pool, cmd.Command, commandRetireAgent, digest, cmd.At, func(u *unit) (json.RawMessage, error) {
+	return agentResult(execute(ctx, pool, cmd.Command, kind, digest, cmd.At, func(u *unit) (json.RawMessage, error) {
 		tr, err := u.transition(cmd.ExpectedVersion, nil)
 		if err != nil {
 			return nil, err
 		}
 		tenant := cmd.Actor.Principal().Tenant
-		agent, replayed, err := store.RetireAgent(ctx, u.uow, tenant, cmd.Agent, tr)
+		agent, replayed, err := apply(ctx, u.uow, tenant, cmd.Agent, tr)
 		if replayed {
 			err = store.ErrStaleVersion
 		}
 		if err != nil {
-			return nil, agentRefusal(ctx, u, tenant, cmd.Agent, lifecycle.AgentRetire, tr.ExpectedVersion, err)
+			return nil, agentRefusal(ctx, u, tenant, cmd.Agent, event, tr.ExpectedVersion, err)
 		}
 		return json.Marshal(agent)
 	}))
@@ -213,6 +241,7 @@ func GetAgent(ctx context.Context, pool *pgxpool.Pool, actor identity.Authorizat
 	err := read(ctx, pool, actor, func(r *reader) error {
 		var err error
 		agent, err = store.GetAgent(ctx, r.uow, r.principal.Tenant, id)
+		agent = agent.VisibleTo(r.principal.ID)
 		return err
 	})
 	return agent, err
@@ -224,6 +253,9 @@ func ListAgents(ctx context.Context, pool *pgxpool.Pool, actor identity.Authoriz
 	err := read(ctx, pool, actor, func(r *reader) error {
 		var err error
 		agents, err = store.ListAgents(ctx, r.uow, r.principal.Tenant)
+		for i := range agents {
+			agents[i] = agents[i].VisibleTo(r.principal.ID)
+		}
 		return err
 	})
 	return agents, err

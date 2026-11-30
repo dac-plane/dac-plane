@@ -92,9 +92,16 @@ the billing account and text answers. Result review by an orchestrator stays ope
    approval or a review.
 2. Add the `suspended` agent state with suspend and resume. Verify creator-only commands, refusal of new
    tasks and grants, a held name, continued access to existing tasks, retirement from either state and
-   the earlier schema.
+   the earlier schema. **Done:** suspend and resume land as Surface API routes and application commands
+   behind schema 22, with the agent lifecycle machine and `RefuseAgent` delegation refusal. The
+   suspension integration test covers creator-only suspension, held name, refusal of delegation while
+   suspended, continued task reads, resume, retirement from a suspended state, and the refusal of
+   suspension and billing on an earlier schema. The A2A surface keeps a suspended agent's card and
+   tasks served.
 3. Add the optional billing account at creation. Verify its alphabet, that only the creator reads it and
-   that revisions, audit and events omit it.
+   that revisions, audit and events omit it. **Done:** a bounded `billing_account` is set at creation and
+   read by the creator only; the integration test confirms other principals, revisions and events omit
+   it, and that a downgrade refuses while accounts exist.
 4. Add suspend, resume and the account to the Rust provisioning client, then implement the
    orchestrator's `AgentProvisioner` and registry against it in the orchestrator's repository.
 

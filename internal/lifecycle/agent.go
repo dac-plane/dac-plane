@@ -14,41 +14,63 @@ const (
 	MaxAgentNameCharacters         = 100
 	MaxAgentRoleCharacters         = 1_000
 	MaxAgentInstructionsCharacters = 20_000
+	MaxBillingAccountBytes         = 128
 )
+
+// ValidateBillingAccount reports whether account is within its alphabet and
+// length. It admits no space or "@", so free text and addresses are refused.
+func ValidateBillingAccount(account string) error {
+	if len(account) == 0 || len(account) > MaxBillingAccountBytes || strings.ContainsFunc(account, func(r rune) bool {
+		return !('a' <= r && r <= 'z' || 'A' <= r && r <= 'Z' || '0' <= r && r <= '9' || strings.ContainsRune("._:/-", r))
+	}) {
+		return fmt.Errorf("%w: billing account must be 1 to %d characters of A-Z, a-z, 0-9 and ._:/-", ErrInvalid, MaxBillingAccountBytes)
+	}
+	return nil
+}
 
 // AgentState is the product lifecycle state of an Agent.
 type AgentState string
 
 const (
-	AgentActive  AgentState = "active"
-	AgentRetired AgentState = "retired"
+	AgentActive    AgentState = "active"
+	AgentSuspended AgentState = "suspended"
+	AgentRetired   AgentState = "retired"
 )
 
 // AgentStates lists every AgentState.
 func AgentStates() []AgentState {
-	return []AgentState{AgentActive, AgentRetired}
+	return []AgentState{AgentActive, AgentSuspended, AgentRetired}
 }
 
 // AgentEvent is a command that may change an Agent.
 type AgentEvent string
 
 const (
-	AgentRevise AgentEvent = "revise"
-	AgentRetire AgentEvent = "retire"
+	AgentRevise  AgentEvent = "revise"
+	AgentSuspend AgentEvent = "suspend"
+	AgentResume  AgentEvent = "resume"
+	AgentRetire  AgentEvent = "retire"
 )
 
 // AgentEvents lists every AgentEvent.
 func AgentEvents() []AgentEvent {
-	return []AgentEvent{AgentRevise, AgentRetire}
+	return []AgentEvent{AgentRevise, AgentSuspend, AgentResume, AgentRetire}
 }
 
-// agentMachine follows ADR-0020: an active agent is revised in place, and a
-// retired one accepts no further change.
+// agentMachine follows ADR-0020 and ADR-0030: an agent is revised in place, a
+// suspended one takes no new work until it is resumed, and a retired one
+// accepts no further change.
 var agentMachine = newMachine(AgentStates(), AgentEvents(),
 	[]AgentState{AgentRetired},
 	map[AgentState]map[AgentEvent][]AgentState{
 		AgentActive: {
-			AgentRevise: {AgentActive},
+			AgentRevise:  {AgentActive},
+			AgentSuspend: {AgentSuspended},
+			AgentRetire:  {AgentRetired},
+		},
+		AgentSuspended: {
+			AgentRevise: {AgentSuspended},
+			AgentResume: {AgentActive},
 			AgentRetire: {AgentRetired},
 		},
 	},
@@ -101,17 +123,21 @@ func ValidateAgentDirection(role, instructions string) error {
 // and authorised by the principal that submitted it (ADR-0020).
 //
 // Revision counts changes to the profile and Version every change, so
-// retiring advances Version alone.
+// suspending, resuming and retiring advance Version alone.
 type Agent struct {
 	ID        ids.AgentID     `json:"agent_id"`
 	Tenant    ids.TenantID    `json:"tenant_id"`
 	CreatedBy ids.PrincipalID `json:"created_by"`
 	AgentProfile
-	Revision  uint32     `json:"revision"`
-	State     AgentState `json:"state"`
-	Version   uint64     `json:"version"`
-	CreatedAt time.Time  `json:"created_at"`
-	UpdatedAt time.Time  `json:"updated_at"`
+	// BillingAccount names who pays, in the vocabulary of whoever created the
+	// agent. It is fixed at creation, enforces no limit and, because it can
+	// identify a person, is read by the creator only (ADR-0030).
+	BillingAccount string     `json:"billing_account,omitempty"`
+	Revision       uint32     `json:"revision"`
+	State          AgentState `json:"state"`
+	Version        uint64     `json:"version"`
+	CreatedAt      time.Time  `json:"created_at"`
+	UpdatedAt      time.Time  `json:"updated_at"`
 }
 
 // NewAgent returns an active Agent at revision 1 with that revision's record.
@@ -139,6 +165,11 @@ func (a Agent) Validate() error {
 	}
 	if a.CreatedAt.IsZero() || a.UpdatedAt.Before(a.CreatedAt) {
 		return fmt.Errorf("%w: agent timestamps are inconsistent", ErrInvalid)
+	}
+	if a.BillingAccount != "" {
+		if err := ValidateBillingAccount(a.BillingAccount); err != nil {
+			return err
+		}
 	}
 	return a.AgentProfile.Validate()
 }
@@ -168,6 +199,26 @@ func (a Agent) Revise(actor ids.PrincipalID, profile AgentProfile, expectedVersi
 	next.AgentProfile = profile
 	next.Revision++
 	return next, next.revision(actor, at), change, nil
+}
+
+// VisibleTo returns the agent as reader may see it.
+func (a Agent) VisibleTo(reader ids.PrincipalID) Agent {
+	if reader != a.CreatedBy {
+		a.BillingAccount = ""
+	}
+	return a
+}
+
+// Suspend stops new delegation to the agent until it is resumed, if actor
+// created it and it is still at expectedVersion. Accepted work continues.
+func (a Agent) Suspend(actor ids.PrincipalID, expectedVersion uint64, at time.Time) (Agent, Change, error) {
+	return a.apply(AgentSuspend, actor, expectedVersion, at)
+}
+
+// Resume admits new delegation to a suspended agent again, if actor created it
+// and it is still at expectedVersion.
+func (a Agent) Resume(actor ids.PrincipalID, expectedVersion uint64, at time.Time) (Agent, Change, error) {
+	return a.apply(AgentResume, actor, expectedVersion, at)
 }
 
 // Retire stops new delegation to the agent if actor created it and it is

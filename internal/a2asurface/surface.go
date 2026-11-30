@@ -102,7 +102,9 @@ func (h *handler) activeAgent(r *http.Request) (endpoint, agentRecord, int) {
 		return e, agent, http.StatusBadGateway
 	}
 	switch agent.State {
-	case "active":
+	// A suspended agent takes no new task, which the Surface API refuses. Its
+	// card and existing tasks stay served (ADR-0030).
+	case "active", "suspended":
 		return e, agent, http.StatusOK
 	case "retired":
 		return e, agent, http.StatusNotFound
