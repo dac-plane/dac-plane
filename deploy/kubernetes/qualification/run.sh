@@ -39,7 +39,7 @@ case "$(docker info --format '{{.Architecture}}')" in
 esac
 
 codex_version=$(sed -n 's/^const AppServerVersion = "\(.*\)"$/\1/p' adapters/codex/version.go)
-test "$codex_version" = 0.165.0
+[[ "$codex_version" == "0.165.0" ]]
 cache="$repo/.work/kube-qualification-assets"
 mkdir -p "$cache"
 archive="$cache/${codex}-${codex_version}.tar.gz"
