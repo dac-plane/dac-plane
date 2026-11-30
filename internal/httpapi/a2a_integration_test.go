@@ -173,11 +173,12 @@ func TestA2ASendsAndAnswersASimulatorQuestion(t *testing.T) {
 		Result struct {
 			Task struct {
 				ID      ids.TaskID        `json:"id"`
+				Context ids.TaskID        `json:"contextId"`
 				History []json.RawMessage `json:"history"`
 			} `json:"task"`
 		} `json:"result"`
 	}
-	if err := json.Unmarshal(rpc("SendMessage", send), &result); err != nil || result.Result.Task.ID.IsZero() ||
+	if err := json.Unmarshal(rpc("SendMessage", send), &result); err != nil || result.Result.Task.ID.IsZero() || result.Result.Task.Context != result.Result.Task.ID ||
 		len(result.Result.Task.History) != 1 || !bytes.Contains(result.Result.Task.History[0], []byte("Review the work")) {
 		t.Fatalf("submitted task: %v", err)
 	}
@@ -332,6 +333,9 @@ func TestA2ASendsAndAnswersASimulatorQuestion(t *testing.T) {
 	if len(history) != 4 {
 		t.Fatalf("history after question, answer replay, and review = %s", history)
 	}
+	if !bytes.Contains(history[0], []byte(`"messageId":"a2a-test-start"`)) {
+		t.Fatalf("brief lost the original message ID after restart: %s", history[0])
+	}
 	for i, text := range []string{"Review the work", "Which tests should run?", "Unit tests", "accept"} {
 		if !bytes.Contains(history[i], []byte(text)) {
 			t.Fatalf("history message %d = %s, missing %q", i, history[i], text)
@@ -361,8 +365,48 @@ func TestA2ASendsAndAnswersASimulatorQuestion(t *testing.T) {
 	}
 	artifactURL = server.URL + artifactPath
 
-	send["message"].(map[string]any)["messageId"] = "a2a-second-task"
-	rpc("SendMessage", send)
+	followUp := send["message"].(map[string]any)
+	followUp["messageId"], followUp["contextId"] = "a2a-second-task", task.String()
+	if err := json.Unmarshal(rpc("SendMessage", send), &result); err != nil || result.Result.Task.ID.IsZero() ||
+		result.Result.Task.ID == task || result.Result.Task.Context != task {
+		t.Fatalf("context-only message did not create another task in the conversation: %+v (%v)", result, err)
+	}
+	child := result.Result.Task.ID
+	if err := json.Unmarshal(rpc("SendMessage", send), &result); err != nil || result.Result.Task.ID != child || result.Result.Task.Context != task {
+		t.Fatalf("follow-up replay lost its task or context: %+v (%v)", result, err)
+	}
+	if got := rpc("GetTask", map[string]any{"id": child.String(), "historyLength": 1}); !bytes.Contains(got, []byte(`"contextId":"`+task.String()+`"`)) ||
+		!bytes.Contains(got, []byte(`"messageId":"a2a-second-task"`)) {
+		t.Fatalf("child task lost context or source message: %s", got)
+	}
+	event := map[string]any{"jsonrpc": "2.0", "id": 1, "method": "SendMessage", "params": send}
+	checkRPCError := func(code string) {
+		t.Helper()
+		body, err := json.Marshal(event)
+		if err != nil {
+			t.Fatal(err)
+		}
+		status, data := request(http.MethodPost, endpoint, body)
+		if status != http.StatusOK || !bytes.Contains(data, []byte(`"code":`+code)) {
+			t.Fatalf("invalid conversation request = %d %s, want RPC error %s", status, data, code)
+		}
+	}
+	followUp["contextId"] = child.String()
+	checkRPCError("-32602") // A replay cannot change conversations.
+	followUp["taskId"], followUp["contextId"] = child.String(), child.String()
+	checkRPCError("-32602") // An explicit task's context must match.
+	delete(followUp, "taskId")
+	followUp["messageId"], followUp["contextId"] = "context-other-owner", task.String()
+	for _, caller := range []string{"other", "reader"} {
+		token = s.token(t, caller)
+		checkRPCError("-32001")
+	}
+	token = s.token(t, "owner")
+	otherAgent := decodeInto[lifecycle.Agent](t, s.do(t, call{method: "POST", path: "/agents", as: "owner", key: "a2a-other-agent", body: s.agentBody("Other agent")}), http.StatusCreated)
+	originalEndpoint := endpoint
+	endpoint = strings.Replace(endpoint, agent.ID.String(), otherAgent.ID.String(), 1)
+	checkRPCError("-32001")
+	endpoint = originalEndpoint
 	type taskPage struct {
 		Tasks         []map[string]json.RawMessage
 		NextPageToken string
@@ -378,11 +422,12 @@ func TestA2ASendsAndAnswersASimulatorQuestion(t *testing.T) {
 		}
 		return result.Result
 	}
-	first := listPage(map[string]any{"pageSize": 1, "historyLength": 1})
-	if first.TotalSize != 2 || first.PageSize != 1 || len(first.Tasks) != 1 || first.NextPageToken == "" {
+	first := listPage(map[string]any{"contextId": task.String(), "pageSize": 1, "historyLength": 1})
+	if first.TotalSize != 2 || first.PageSize != 1 || len(first.Tasks) != 1 || first.NextPageToken == "" ||
+		string(first.Tasks[0]["id"]) != `"`+child.String()+`"` || string(first.Tasks[0]["contextId"]) != `"`+task.String()+`"` {
 		t.Fatalf("first task page = %+v", first)
 	}
-	second := listPage(map[string]any{"pageSize": 1, "pageToken": first.NextPageToken, "historyLength": 1})
+	second := listPage(map[string]any{"contextId": task.String(), "pageSize": 1, "pageToken": first.NextPageToken, "historyLength": 1})
 	if second.TotalSize != 2 || len(second.Tasks) != 1 || second.NextPageToken != "" || string(second.Tasks[0]["id"]) != `"`+task.String()+`"` ||
 		second.Tasks[0]["artifacts"] != nil || !bytes.Contains(second.Tasks[0]["history"], []byte("accept")) {
 		t.Fatalf("second task page = %+v", second)

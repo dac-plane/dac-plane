@@ -56,7 +56,7 @@ func TestProviderNamesBeforeTheListSchema(t *testing.T) {
 			t.Fatal(err)
 		}
 	})
-	if _, err := pool.Exec(ctx, `update goose_db_version set is_applied = false where version_id = 20`); err != nil {
+	if _, err := pool.Exec(ctx, `update goose_db_version set is_applied = false where version_id >= 20`); err != nil {
 		t.Fatal(err)
 	}
 	uow, _ := store.Begin(ctx, pool)

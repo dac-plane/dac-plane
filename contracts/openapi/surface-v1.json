@@ -27,6 +27,12 @@
             "$ref": "#/components/parameters/TaskAgent"
           },
           {
+            "$ref": "#/components/parameters/TaskContext"
+          },
+          {
+            "$ref": "#/components/parameters/TaskIncludeContexts"
+          },
+          {
             "$ref": "#/components/parameters/TaskLimit"
           },
           {
@@ -67,7 +73,7 @@
       "post": {
         "operationId": "submitTask",
         "summary": "Submit a task",
-        "description": "With agent_id the task is delegated to that active agent and records the revision current at submission; providers the body omits come from that revision. Delegation to a missing or retired agent is refused with 422, and with 503 until the database is migrated.",
+        "description": "With agent_id the task is delegated to that active agent and records the revision current at submission; providers the body omits come from that revision. An optional message_id keeps the original identifier. Supply context_id to attach the task to an existing conversation with the same tenant, owner and agent. Unknown or inaccessible contexts return 404. Delegation to a missing or retired agent is refused with 422. Features that require a pending database migration return 503.",
         "parameters": [
           {
             "$ref": "#/components/parameters/Tenant"
@@ -2329,6 +2335,20 @@
         "schema": {
           "$ref": "../jsonschema/identity/common.schema.json#/$defs/uuidv7"
         }
+      },
+      "TaskContext": {
+        "name": "context",
+        "in": "query",
+        "required": false,
+        "description": "Only tasks in the conversation identified by its first task ID.",
+        "schema": {"$ref": "../jsonschema/identity/common.schema.json#/$defs/uuidv7"}
+      },
+      "TaskIncludeContexts": {
+        "name": "include_contexts",
+        "in": "query",
+        "required": false,
+        "description": "Include conversation IDs for tasks whose conversation began with a different task.",
+        "schema": {"type": "boolean", "default": false}
       },
       "TaskLimit": {
         "name": "limit",

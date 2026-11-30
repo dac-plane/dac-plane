@@ -60,6 +60,8 @@ Send a `ROLE_USER` message with text parts and a stable `messageId` to `SendMess
 Keep the message and its optional `metadata.dacPlaneDeadline` identical across retries. The deadline is
 an absolute RFC 3339 timestamp. Omit it to use one hour from the original submission.
 An initial task reserves 100 tokens against a 1,000-token ceiling. The agent profile supplies its providers.
+To start another task for the same agent in an existing conversation, send text with the conversation's
+`contextId` and a new `messageId`. Leave `taskId` out. The conversation belongs to the caller that started it.
 
 Set `configuration.returnImmediately` on `SendMessage` to receive a task as soon as dac-plane admits it.
 The blocking form waits up to 20 seconds for an input request or final state. If that wait expires, retry
@@ -75,7 +77,8 @@ history out. The owner can request up to ten messages per task, in chronological
 that include history hold up to ten tasks.
 
 History comes from task records. It includes the original objective, recorded questions and answers,
-approval decisions, and review dispositions. Message identifiers come from those records. Runtime
+approval decisions, and review dispositions. The brief keeps the original `messageId` when the
+submission recorded it. Earlier briefs and other entries use their record IDs. Runtime
 transcripts, original wire envelopes, and connector proposal inputs are outside the history.
 Each surface process allows up to 32 concurrent streams and blocking sends. At capacity it returns
 HTTP 429 with `Retry-After`. Use the same message ID when retrying a send.

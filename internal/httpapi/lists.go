@@ -18,9 +18,10 @@ import (
 // TaskListBody is one page of tasks, newest first by creation (ADR-0028).
 // NextCursor is sent back as cursor for the following page and is absent on the last.
 type TaskListBody struct {
-	Tasks      []lifecycle.Task `json:"tasks"`
-	NextCursor string           `json:"next_cursor,omitempty"`
-	Total      *int64           `json:"total,omitempty"`
+	Tasks      []lifecycle.Task  `json:"tasks"`
+	NextCursor string            `json:"next_cursor,omitempty"`
+	Total      *int64            `json:"total,omitempty"`
+	Contexts   map[string]string `json:"contexts,omitempty"`
 }
 
 func (a *API) listTasks(w http.ResponseWriter, r *http.Request, actor identity.AuthorizationContext) error {
@@ -64,6 +65,19 @@ func (a *API) listTasks(w http.ResponseWriter, r *http.Request, actor identity.A
 		}
 		request.Agent = agent
 	}
+	if text := query.Get("context"); text != "" {
+		id, err := ids.Parse[ids.Task](text)
+		if err != nil {
+			return invalid("context is not an identifier")
+		}
+		request.Context = id
+	}
+	if text := query.Get("include_contexts"); text != "" {
+		if text != "true" && text != "false" {
+			return invalid("include_contexts must be true or false")
+		}
+		request.IncludeContexts = text == "true"
+	}
 	if text := query.Get("cursor"); text != "" {
 		cursor, err := parseTaskCursor(text)
 		if err != nil {
@@ -75,7 +89,7 @@ func (a *API) listTasks(w http.ResponseWriter, r *http.Request, actor identity.A
 	if err != nil {
 		return err
 	}
-	body := TaskListBody{Tasks: page.Tasks, Total: page.Total}
+	body := TaskListBody{Tasks: page.Tasks, Total: page.Total, Contexts: page.Contexts}
 	if page.Next != nil {
 		body.NextCursor = formatTaskCursor(*page.Next)
 	}

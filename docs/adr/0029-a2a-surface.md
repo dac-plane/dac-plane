@@ -60,20 +60,24 @@ dedicated tenant when agents need separate visibility.
 | `rejected` | `TASK_STATE_REJECTED` |
 | `cancelled` | `TASK_STATE_CANCELED` |
 
-Use the dac-plane task UUID as the public task ID and a stable one-task context ID in the first
-implementation. Bind reads, retries and follow-ups to tenant, agent and caller visibility. When a
-message identifies an existing context, resolve its existing task first and reject mismatched
-identifiers. For the initial submission, derive its command key from the caller's stable A2A
+Use the dac-plane task UUID as the public task ID and the first task's UUID as the conversation's
+context ID. A text message with a context ID creates another task in that conversation. A reply
+with a task ID acts on that task and must match its context if supplied. The Surface API saves
+the context and original message ID with the task in the submission transaction and validates
+that both tasks share the tenant, owner and agent. Tasks created without message metadata use
+their own ID as their context. Derive the initial command key from the caller's stable A2A
 message ID and agent scope. The deadline is an absolute timestamp supplied in request metadata or
-set by the Surface API to one hour from the original submission. Surface API replay requires the same deadline and
-body. Read task events with the Surface API cursor and re-read on reset.
+set by the Surface API to one hour from the original submission. Replays require the same request
+body and deadline. Read task events with the Surface API cursor and re-read on reset.
+Task reads continue serving older schemas during a rolling upgrade. New message submissions
+require the message migration. Downgrading the schema refuses to remove recorded message data.
 
 Project message history from durable task records. An opt-in `history_limit` on the Surface API
 task read returns the original brief, recorded questions and answers, approval decisions, and
-result reviews to the task owner. The A2A surface renders those records as messages with stable
-record identifiers in chronological order. This makes the history available across gateway
-restarts and for earlier tasks with those records. Connector proposal inputs, raw model exchanges
-and client wire envelopes stay outside this projection.
+result reviews to the task owner. The brief keeps the original message ID when recorded. Older
+briefs and all other entries use the IDs of their source records. The A2A surface returns these
+entries in chronological order. Connector proposal inputs, raw model exchanges and client wire
+envelopes stay outside this projection.
 
 Translate questions, approvals and reviews to input requests carrying a typed action reference.
 Resolve a reply against the current attention or review resource with its ETag and explicit action.

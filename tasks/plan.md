@@ -86,12 +86,18 @@ Kubernetes adapter each have an independent end-to-end gate.
    deletion. Verify suspend and resume preserve the record and card URL. Run one live delegation
    with dac-plane and the existing provisioner both configured.
 
-The Rust provisioner now probes the authenticated card and a read-only A2A 1.0 RPC at the exact
-origin and paths from the trusted binding. This establishes reachability without admitting work.
-The native driver fetches the card again on each operation, so it needs the same route check before
-forwarding the bound credential. Its best-effort recovery looks up the task by the original client
-message ID. The A2A history projection uses lifecycle record IDs. Retrying the same initial
-message is idempotent. Recovery by original ID is a separate acceptance case for the native driver.
+The Rust provisioning client probes the authenticated card and a read-only A2A 1.0 RPC at the
+origin and paths from the trusted binding. The native driver fetches the card again on each
+operation, so its production route needs the same check before forwarding the bound credential.
+A test using the upstream Rust A2A driver with a disposable HTTPS Surface API and PostgreSQL
+passed card discovery, initial streaming delegation, idempotent replay, recovery by original
+message ID, and starting a distinct task in the same context. The Go integration test covers
+context pagination, replay, and refusal to join from another principal or agent.
+
+The next decision is which orchestrator-owned store will keep the owner and kind binding, which
+credential source will supply the associated tenant principal, and which service will enforce the
+bound spending account. Suspension must also be enforced wherever the orchestrator resolves that
+registry entry, including after a process restart. Reuse the same record and card on resume.
 
 ## First checkpoint evidence
 

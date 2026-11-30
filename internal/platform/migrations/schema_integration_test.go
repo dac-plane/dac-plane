@@ -154,6 +154,27 @@ func TestMigrationRefusesToDropHookStageEvidence(t *testing.T) {
 	}
 }
 
+func TestMigrationPreservesTaskMessagesOnDowngrade(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	db := openMigrated(t, ctx)
+	f := seedCore(t, ctx, db)
+	if _, err := db.ExecContext(ctx, `insert into task_message (tenant_id, task_id, context_id, message_id) values ($1,$2,$2,'original-message')`, f.tenant, f.task); err != nil {
+		t.Fatalf("insert task message: %v", err)
+	}
+	provider, err := migrations.NewProvider(db, migrations.Source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := provider.ApplyVersion(ctx, 21, false); err == nil || !strings.Contains(err.Error(), "cannot downgrade while task messages exist") {
+		t.Fatalf("ApplyVersion(21, down) error = %v, want data-preserving refusal", err)
+	}
+	var message string
+	if err := db.QueryRowContext(ctx, `select message_id from task_message where tenant_id = $1 and task_id = $2`, f.tenant, f.task).Scan(&message); err != nil || message != "original-message" {
+		t.Fatalf("message after refused downgrade = %q, %v", message, err)
+	}
+}
+
 func TestMigrationRefusesToDropActorIdentity(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()

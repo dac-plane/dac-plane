@@ -60,7 +60,7 @@ func (h *handler) interactiveTask(ctx context.Context, e endpoint, v taskView) a
 			data["action"] = "answer"
 			data["question"] = question.Question
 			data["attentionVersion"] = question.Version
-			result.Status["message"] = actionMessage(v.Task.ID, a.ID, "Answer the agent's question.", data)
+			result.Status["message"] = actionMessage(v.Task.ID, result.ContextID, a.ID, "Answer the agent's question.", data)
 		case "action_approval":
 			data["action"] = "approval"
 			data["choices"] = []string{"deny"}
@@ -71,7 +71,7 @@ func (h *handler) interactiveTask(ctx context.Context, e endpoint, v taskView) a
 				data["choices"] = []string{"approve_once", "deny"}
 				text = "Review the proposed connector action."
 			}
-			result.Status["message"] = actionMessage(v.Task.ID, a.ID, text, data)
+			result.Status["message"] = actionMessage(v.Task.ID, result.ContextID, a.ID, text, data)
 		default:
 			continue
 		}
@@ -84,6 +84,10 @@ func (h *handler) continueTask(w http.ResponseWriter, r *http.Request, e endpoin
 	v, _, status := h.readTask(r.Context(), e, id)
 	if status != http.StatusOK {
 		writeTaskError(w, rpcID, status)
+		return false
+	}
+	if message.Context != "" && message.Context != v.contextID() {
+		writeRPCError(w, rpcID, -32602, "Task and context identifiers do not match")
 		return false
 	}
 	if len(message.Parts) != 1 {

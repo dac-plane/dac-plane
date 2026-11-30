@@ -25,10 +25,12 @@ type TaskCursor = store.TaskPosition
 
 // TaskQuery selects a page of the tasks a principal may read.
 type TaskQuery struct {
-	States       []lifecycle.TaskState
-	Agent        ids.AgentID
-	UpdatedAfter time.Time
-	IncludeTotal bool
+	States          []lifecycle.TaskState
+	Agent           ids.AgentID
+	UpdatedAfter    time.Time
+	IncludeTotal    bool
+	Context         ids.TaskID
+	IncludeContexts bool
 	// After continues the listing after the last task of the page before.
 	After *TaskCursor
 	// Limit is the page size, DefaultTaskPage when zero.
@@ -38,9 +40,10 @@ type TaskQuery struct {
 // TaskPage is one page of tasks, newest first by creation. Next is where the
 // following page starts, nil on the last page.
 type TaskPage struct {
-	Tasks []lifecycle.Task
-	Next  *TaskCursor
-	Total *int64
+	Tasks    []lifecycle.Task
+	Next     *TaskCursor
+	Total    *int64
+	Contexts map[string]string
 }
 
 // ListTasks lists the tasks the actor may read: its own, or the tenant's for a
@@ -61,7 +64,8 @@ func ListTasks(ctx context.Context, pool *pgxpool.Pool, actor identity.Authoriza
 	}
 	page := TaskPage{Tasks: []lifecycle.Task{}}
 	err := read(ctx, pool, actor, func(r *reader) error {
-		filter := store.TaskFilter{Owner: r.owner(), States: query.States, Agent: query.Agent, UpdatedAfter: query.UpdatedAfter}
+		filter := store.TaskFilter{Owner: r.owner(), States: query.States, Agent: query.Agent, UpdatedAfter: query.UpdatedAfter,
+			Context: query.Context, IncludeContexts: query.IncludeContexts}
 		if query.IncludeTotal {
 			total, err := store.CountTasks(ctx, r.uow, r.principal.Tenant, filter)
 			if err != nil {
@@ -91,6 +95,12 @@ func ListTasks(ctx context.Context, pool *pgxpool.Pool, actor identity.Authoriza
 				continue
 			}
 			page.Tasks = append(page.Tasks, task)
+			if query.IncludeContexts && !position.Context.IsZero() && position.Context != task.ID {
+				if page.Contexts == nil {
+					page.Contexts = make(map[string]string)
+				}
+				page.Contexts[task.ID.String()] = position.Context.String()
+			}
 		}
 		if more {
 			last := positions[len(positions)-1]

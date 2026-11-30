@@ -23,6 +23,7 @@ func (a *API) submitTask(w http.ResponseWriter, r *http.Request, actor identity.
 	}
 	submission, err := application.Submit(r.Context(), a.pool, application.SubmitTask{
 		Command: cmd, At: a.options.Now(), Agent: body.Agent, Provider: body.Provider, EnvironmentProvider: body.EnvironmentProvider, Demand: body.Demand, Deadline: body.Deadline,
+		MessageID: body.MessageID, Context: body.Context,
 		Brief: lifecycle.ExecutionBrief{Objective: body.Objective, AcceptanceCriteria: body.AcceptanceCriteria},
 		Unit:  body.Unit, Ceiling: body.Ceiling, Amount: body.Amount, Spend: body.Spend,
 	})

@@ -15,6 +15,7 @@ import (
 
 type taskView struct {
 	Task      taskRecord        `json:"task"`
+	Context   string            `json:"context_id"`
 	Attention []attentionRecord `json:"open_attention"`
 	Revisions []revisionView    `json:"revisions"`
 	History   []struct {
@@ -22,6 +23,13 @@ type taskView struct {
 		Kind    string          `json:"kind"`
 		Content json.RawMessage `json:"content"`
 	} `json:"history"`
+}
+
+func (v taskView) contextID() string {
+	if v.Context != "" {
+		return v.Context
+	}
+	return v.Task.ID
 }
 
 type revisionView struct {
@@ -47,7 +55,7 @@ func (h *handler) readTaskWithHistory(ctx context.Context, e endpoint, id string
 	if status == http.StatusOK {
 		if view.Task.ID != id || view.Task.Tenant != e.tenant || view.Task.Agent == nil || view.Task.Agent.ID != e.agent {
 			status = http.StatusNotFound
-		} else if taskState(view.Task.State) == "" || view.Task.UpdatedAt.IsZero() {
+		} else if taskState(view.Task.State) == "" || view.Task.UpdatedAt.IsZero() || !validID(view.contextID()) {
 			status = http.StatusBadGateway
 		}
 	}
@@ -73,9 +81,9 @@ type a2aArtifact struct {
 func (h *handler) taskResult(e endpoint, v taskView) a2aTask {
 	t := v.Task
 	status := map[string]any{"state": taskState(t.State), "timestamp": t.UpdatedAt.UTC()}
-	out := a2aTask{ID: t.ID, ContextID: t.ID, Status: status}
+	out := a2aTask{ID: t.ID, ContextID: v.contextID(), Status: status}
 	for _, item := range v.History {
-		if !validID(item.ID) {
+		if (item.Kind != "brief" && !validID(item.ID)) || item.ID == "" || len(item.ID) > 256 {
 			continue
 		}
 		role := "ROLE_USER"
@@ -94,12 +102,12 @@ func (h *handler) taskResult(e endpoint, v taskView) a2aTask {
 			continue
 		}
 		out.History = append(out.History, map[string]any{"messageId": item.ID, "taskId": t.ID,
-			"contextId": t.ID, "role": role, "parts": []map[string]any{part}})
+			"contextId": out.ContextID, "role": role, "parts": []map[string]any{part}})
 	}
 	if len(v.Revisions) != 0 {
 		last := v.Revisions[len(v.Revisions)-1].Revision
 		if t.State == "ready_for_review" {
-			status["message"] = actionMessage(t.ID, last.ID, "Review the result.", map[string]any{"revisionId": last.ID, "taskVersion": t.Version, "action": "review", "choices": []string{"accept", "reject"}})
+			status["message"] = actionMessage(t.ID, out.ContextID, last.ID, "Review the result.", map[string]any{"revisionId": last.ID, "taskVersion": t.Version, "action": "review", "choices": []string{"accept", "reject"}})
 		}
 		for _, id := range last.Artifacts {
 			if validID(id) {
@@ -150,7 +158,7 @@ type sendParams struct {
 func (h *handler) sendMessage(w http.ResponseWriter, r *http.Request, e endpoint, call rpcRequest) {
 	var args sendParams
 	if json.Unmarshal(call.Params, &args) != nil || args.Tenant != "" || args.Message.ID == "" ||
-		len(args.Message.ID) > 256 || args.Message.Role != "ROLE_USER" || len(args.Message.Parts) == 0 || args.Configuration.HistoryLength < 0 {
+		len(args.Message.ID) > 256 || strings.ContainsRune(args.Message.ID, 0) || args.Message.Role != "ROLE_USER" || len(args.Message.Parts) == 0 || args.Configuration.HistoryLength < 0 {
 		writeRPCError(w, call.ID, -32602, "Invalid message")
 		return
 	}
@@ -165,12 +173,16 @@ func (h *handler) sendMessage(w http.ResponseWriter, r *http.Request, e endpoint
 		defer h.releaseTaskWait()
 	}
 	id := args.Message.Task
-	if id == "" {
+	if args.Message.Context != "" && !validID(args.Message.Context) {
+		writeRPCError(w, call.ID, -32602, "Invalid context identifier")
+		return
+	}
+	if id == "" && len(args.Message.Parts) == 1 && args.Message.Parts[0].Data != nil {
 		id = args.Message.Context
 	}
 	if id != "" {
-		if !validID(id) || (args.Message.Context != "" && args.Message.Context != id) {
-			writeRPCError(w, call.ID, -32602, "Invalid task and context identifiers")
+		if !validID(id) {
+			writeTaskError(w, call.ID, http.StatusNotFound)
 			return
 		}
 		if !h.continueTask(w, r, e, call.ID, id, args.Message) {
@@ -185,8 +197,11 @@ func (h *handler) sendMessage(w http.ResponseWriter, r *http.Request, e endpoint
 			}
 			parts = append(parts, *p.Text)
 		}
-		payload := map[string]any{"agent_id": e.agent, "objective": strings.Join(parts, "\n"),
+		payload := map[string]any{"agent_id": e.agent, "objective": strings.Join(parts, "\n"), "message_id": args.Message.ID,
 			"acceptance_criteria": []string{"Return a result that addresses the requested work."}, "unit": "tokens", "amount": 100, "ceiling": 1000}
+		if args.Message.Context != "" {
+			payload["context_id"] = args.Message.Context
+		}
 		if !args.Metadata.Deadline.IsZero() {
 			payload["deadline"] = args.Metadata.Deadline.UTC()
 		}
@@ -340,7 +355,7 @@ func listStates(status string) ([]string, bool) {
 func (h *handler) listTasks(w http.ResponseWriter, r *http.Request, e endpoint, call rpcRequest) {
 	var args listTaskParams
 	if (len(call.Params) > 0 && json.Unmarshal(call.Params, &args) != nil) || args.Tenant != "" || args.HistoryLength < 0 ||
-		(args.Context != "" && (!validID(args.Context) || args.PageToken != "")) {
+		(args.Context != "" && !validID(args.Context)) {
 		writeRPCError(w, call.ID, -32602, "Invalid parameters")
 		return
 	}
@@ -356,7 +371,7 @@ func (h *handler) listTasks(w http.ResponseWriter, r *http.Request, e endpoint, 
 	// Bound the upstream work and response size when each entry needs a view.
 	if args.HistoryLength > 0 {
 		size = min(size, 10)
-	} else if args.IncludeArtifacts {
+	} else if args.IncludeArtifacts || args.Context != "" {
 		size = min(size, 20)
 	}
 	tasks := []listedTask{}
@@ -364,24 +379,20 @@ func (h *handler) listTasks(w http.ResponseWriter, r *http.Request, e endpoint, 
 	var total int64
 	if args.Status == "TASK_STATE_AUTH_REQUIRED" {
 		// dac-plane has no state authorised by a later authentication step.
-	} else if args.Context != "" {
-		v, _, status := h.readTaskWithHistory(r.Context(), e, args.Context, args.HistoryLength)
-		if status == http.StatusOK && (args.Status == "" || taskState(v.Task.State) == args.Status) && !v.Task.UpdatedAt.Before(args.StatusTimestampAfter) {
-			tasks = append(tasks, listEntry(h.interactiveTask(r.Context(), e, v), args.IncludeArtifacts))
-			total = 1
-		} else if status != http.StatusOK && status != http.StatusNotFound && status != http.StatusForbidden {
-			writeTaskError(w, call.ID, status)
-			return
-		}
 	} else {
-		query := url.Values{"agent": {e.agent}, "limit": {strconv.Itoa(size)}, "cursor": {args.PageToken}, "state": states, "include_total": {"true"}}
+		query := url.Values{"agent": {e.agent}, "limit": {strconv.Itoa(size)}, "cursor": {args.PageToken},
+			"state": states, "include_total": {"true"}, "include_contexts": {"true"}}
+		if args.Context != "" {
+			query.Set("context", args.Context)
+		}
 		if !args.StatusTimestampAfter.IsZero() {
 			query.Set("updated_after", args.StatusTimestampAfter.UTC().Format(time.RFC3339Nano))
 		}
 		var page struct {
-			Tasks []taskRecord `json:"tasks"`
-			Next  string       `json:"next_cursor"`
-			Total *int64       `json:"total"`
+			Tasks    []taskRecord      `json:"tasks"`
+			Next     string            `json:"next_cursor"`
+			Total    *int64            `json:"total"`
+			Contexts map[string]string `json:"contexts"`
 		}
 		status := h.readSurface(r.Context(), e, "/tasks?"+query.Encode(), &page)
 		if status != http.StatusOK {
@@ -398,8 +409,12 @@ func (h *handler) listTasks(w http.ResponseWriter, r *http.Request, e endpoint, 
 				writeRPCError(w, call.ID, -32603, "Surface API returned an invalid task page")
 				return
 			}
-			view := taskView{Task: task}
-			if args.IncludeArtifacts || args.HistoryLength > 0 {
+			view := taskView{Task: task, Context: page.Contexts[task.ID]}
+			if !validID(view.contextID()) || (args.Context != "" && view.contextID() != args.Context) {
+				writeRPCError(w, call.ID, -32603, "Surface API returned an invalid task context")
+				return
+			}
+			if args.IncludeArtifacts || args.HistoryLength > 0 || args.Context != "" {
 				var status int
 				view, _, status = h.readTaskWithHistory(r.Context(), e, task.ID, args.HistoryLength)
 				if status != http.StatusOK {
@@ -410,14 +425,18 @@ func (h *handler) listTasks(w http.ResponseWriter, r *http.Request, e endpoint, 
 					continue
 				}
 			}
-			tasks = append(tasks, listEntry(h.taskResult(e, view), args.IncludeArtifacts))
+			if args.Context != "" {
+				tasks = append(tasks, listEntry(h.interactiveTask(r.Context(), e, view), args.IncludeArtifacts))
+			} else {
+				tasks = append(tasks, listEntry(h.taskResult(e, view), args.IncludeArtifacts))
+			}
 		}
 	}
 	writeJSON(w, rpcResponse{Version: "2.0", ID: call.ID, Result: map[string]any{"tasks": tasks, "nextPageToken": next, "pageSize": size, "totalSize": total}})
 }
 
-func actionMessage(task, id, text string, data map[string]any) map[string]any {
-	return map[string]any{"messageId": id, "role": "ROLE_AGENT", "taskId": task, "contextId": task,
+func actionMessage(task, contextID, id, text string, data map[string]any) map[string]any {
+	return map[string]any{"messageId": id, "role": "ROLE_AGENT", "taskId": task, "contextId": contextID,
 		"parts": []map[string]any{{"text": text}, {"data": data}}}
 }
 

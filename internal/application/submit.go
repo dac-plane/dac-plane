@@ -6,7 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -34,6 +36,10 @@ type SubmitTask struct {
 	// revision (ADR-0020). Provider and EnvironmentProvider then default to
 	// the revision's providers.
 	Agent ids.AgentID
+	// MessageID is the originating Surface message. Context names the first
+	// task in the same conversation and defaults to the new task's ID.
+	MessageID string
+	Context   ids.TaskID
 	// Provider selects the harness: it must have a qualification that is not
 	// off. No production provider is chosen here.
 	Provider ids.ProviderID
@@ -62,6 +68,8 @@ type SubmitTask struct {
 // the nonce and the command time.
 type submitPayload struct {
 	Agent               string   `json:"agent_id,omitempty"`
+	MessageID           string   `json:"message_id,omitempty"`
+	Context             string   `json:"context_id,omitempty"`
 	Provider            string   `json:"provider"`
 	EnvironmentProvider string   `json:"environment_provider_id"`
 	Objective           string   `json:"objective"`
@@ -158,6 +166,10 @@ func (c SubmitTask) validate() error {
 		return fmt.Errorf("%w: a provider is required", ErrInvalidCommand)
 	case c.EnvironmentProvider.IsZero() && c.Agent.IsZero():
 		return fmt.Errorf("%w: an environment provider is required", ErrInvalidCommand)
+	case !c.Context.IsZero() && c.MessageID == "":
+		return fmt.Errorf("%w: a context requires a message identifier", ErrInvalidCommand)
+	case c.MessageID != "" && (c.Agent.IsZero() || len(c.MessageID) > 256 || strings.ContainsRune(c.MessageID, 0) || !utf8.ValidString(c.MessageID)):
+		return fmt.Errorf("%w: invalid agent message identifier", ErrInvalidCommand)
 	case c.Brief.Validate() != nil:
 		return fmt.Errorf("%w: a valid execution brief is required", ErrInvalidCommand)
 	case !slices.Contains(contracts.Demands(), c.Demand):
@@ -233,7 +245,8 @@ func Submit(ctx context.Context, pool *pgxpool.Pool, cmd SubmitTask) (Submission
 		return Submission{}, err
 	}
 	digest, err := fingerprint(commandSubmitTask, submitPayload{
-		Agent: cmd.Agent.String(), Provider: cmd.Provider.String(), EnvironmentProvider: cmd.EnvironmentProvider.String(), Objective: cmd.Brief.Objective, AcceptanceCriteria: cmd.Brief.AcceptanceCriteria,
+		Agent: cmd.Agent.String(), MessageID: cmd.MessageID, Context: cmd.Context.String(),
+		Provider: cmd.Provider.String(), EnvironmentProvider: cmd.EnvironmentProvider.String(), Objective: cmd.Brief.Objective, AcceptanceCriteria: cmd.Brief.AcceptanceCriteria,
 		Demand: string(cmd.Demand), Deadline: cmd.Deadline.Format(time.RFC3339Nano),
 		Unit: string(cmd.Unit), Ceiling: cmd.Ceiling, Amount: cmd.Amount, Spend: cmd.Spend,
 	})
@@ -321,6 +334,29 @@ func submit(ctx context.Context, u *unit, cmd SubmitTask) (json.RawMessage, erro
 	}
 	if _, _, err := store.InsertTask(ctx, u.uow, task); err != nil {
 		return nil, err
+	}
+	if cmd.MessageID != "" {
+		contextID := task.ID
+		if !cmd.Context.IsZero() {
+			root, err := store.GetTask(ctx, u.uow, tenant, cmd.Context)
+			if err != nil {
+				return nil, err
+			}
+			if root.Owner != principal.ID || root.Agent == nil || root.Agent.Agent != cmd.Agent {
+				return nil, ErrNotFound
+			}
+			rootMessage, err := store.GetTaskMessage(ctx, u.uow, tenant, root.ID)
+			if err != nil {
+				return nil, err
+			}
+			if !rootMessage.Context.IsZero() && rootMessage.Context != root.ID {
+				return nil, ErrNotFound
+			}
+			contextID = root.ID
+		}
+		if err := store.InsertTaskMessage(ctx, u.uow, tenant, task.ID, store.TaskMessage{Context: contextID, ID: cmd.MessageID}); err != nil {
+			return nil, err
+		}
 	}
 	tr, err := u.transition(task.Version, nil)
 	if err != nil {

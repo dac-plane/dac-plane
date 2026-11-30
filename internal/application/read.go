@@ -38,6 +38,7 @@ type TaskView struct {
 	Challenge     *lifecycle.SpendChallenge
 	Revisions     []RevisionView
 	History       []store.TaskInteraction
+	Context       ids.TaskID
 }
 
 // RevisionView is one result revision and the reviews it received.
@@ -163,6 +164,16 @@ func getTask(ctx context.Context, pool *pgxpool.Pool, actor identity.Authorizati
 			return err
 		}
 		view.Task = task
+		var message store.TaskMessage
+		if task.Agent != nil {
+			message, err = store.GetTaskMessage(ctx, r.uow, task.Tenant, task.ID)
+			if err != nil {
+				return err
+			}
+			if message.Context != task.ID {
+				view.Context = message.Context
+			}
+		}
 		switch attempt, err := store.GetAttemptByTask(ctx, r.uow, task.Tenant, task.ID); {
 		case errors.Is(err, store.ErrNotFound):
 		case err != nil:
@@ -201,7 +212,11 @@ func getTask(ctx context.Context, pool *pgxpool.Pool, actor identity.Authorizati
 				if err != nil {
 					return err
 				}
-				view.History = append(view.History, store.TaskInteraction{ID: task.ID.String(), Kind: "brief", Content: content})
+				messageID := message.ID
+				if messageID == "" {
+					messageID = task.ID.String()
+				}
+				view.History = append(view.History, store.TaskInteraction{ID: messageID, Kind: "brief", Content: content})
 			}
 			slices.Reverse(view.History)
 		}

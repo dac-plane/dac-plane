@@ -78,7 +78,7 @@ func (h *handler) streamTask(w http.ResponseWriter, r *http.Request, e endpoint,
 				continue
 			}
 			if !eventData(w, id, map[string]any{"artifactUpdate": map[string]any{
-				"taskId": task, "contextId": task, "artifact": artifact, "lastChunk": true,
+				"taskId": task, "contextId": next.ContextID, "artifact": artifact, "lastChunk": true,
 			}}) {
 				return false
 			}
@@ -90,7 +90,7 @@ func (h *handler) streamTask(w http.ResponseWriter, r *http.Request, e endpoint,
 			}
 		}
 		return eventData(w, id, map[string]any{"statusUpdate": map[string]any{
-			"taskId": task, "contextId": task, "status": next.Status,
+			"taskId": task, "contextId": next.ContextID, "status": next.Status,
 		}}) && !interrupted(v.Task.State)
 	})
 }
