@@ -343,12 +343,35 @@ func turnEndsEqual(a, b lifecycle.TurnEnd) bool {
 	return a.Failure == nil || *a.Failure == *b.Failure
 }
 
+// failedObservationSchemaVersion is the first schema that accepts a Failed
+// environment observation (00023). A binary serving an earlier schema during a
+// rollout refuses a Failed report instead of hitting the CHECK constraint that
+// does not admit it, so a failed provisioning converges only once the migration
+// that adds the state has run (ADR-0011).
+const failedObservationSchemaVersion = 23
+
+func requireFailedObservationSchema(ctx context.Context, q Querier) error {
+	version, err := SchemaVersion(ctx, q)
+	if err != nil {
+		return err
+	}
+	if version < failedObservationSchemaVersion {
+		return ErrSchemaUnavailable
+	}
+	return nil
+}
+
 // UpsertObservation persists the latest observation of a resource. Newer
 // sequences replace older ones; replays and out-of-order reports keep the
 // stored row and report replayed.
 func UpsertObservation(ctx context.Context, u *UnitOfWork, observation lifecycle.EnvironmentObservation) (lifecycle.EnvironmentObservation, bool, error) {
 	if err := observation.Validate(); err != nil {
 		return lifecycle.EnvironmentObservation{}, false, err
+	}
+	if observation.State == lifecycle.RunFailed {
+		if err := requireFailedObservationSchema(ctx, u); err != nil {
+			return lifecycle.EnvironmentObservation{}, false, err
+		}
 	}
 	tag, err := u.Exec(ctx, `
 		insert into environment_observation (tenant_id, attempt_id, provider_id, resource_ref, state, sequence, observed_at)
