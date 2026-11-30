@@ -289,6 +289,47 @@ func TestAttemptPodLifecycleAndReplay(t *testing.T) {
 	}
 }
 
+func TestFailedPodReportsFailedAndCleansUp(t *testing.T) {
+	cluster, open := kubernetesFixture(t)
+	adapter, state := open()
+	defer state.Close()
+	ctx := t.Context()
+	provision := wire.Request{Role: wire.RoleEnvironment, Operation: provisionID, Attempt: attemptID, Tenant: tenantID,
+		Delivery: deliveryID, Method: "provision", Arguments: json.RawMessage("{}"), Deadline: time.Now().Add(time.Hour)}
+	reply, err := adapter.Send(ctx, provision)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reply.Outcome != wire.OutcomeOK {
+		t.Fatalf("provision = %+v", reply)
+	}
+	if events, err := state.EventsAfter(provisionID, 0); err != nil || len(events) != 0 {
+		t.Fatalf("reported readiness before the pod failed: %+v %v", events, err)
+	}
+	// The pod was created but its container died before readiness (image
+	// startup failure, exec-server exit, or an expired activeDeadlineSeconds),
+	// so Kubernetes places it in the Failed phase and it never becomes Ready.
+	cluster.mu.Lock()
+	cluster.pod["status"] = object{"phase": "Failed"}
+	cluster.mu.Unlock()
+	if err := adapter.reconcileOperation(ctx, provisionID); err != nil {
+		t.Fatal(err)
+	}
+	events, err := state.EventsAfter(provisionID, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(events) != 1 || !strings.Contains(string(events[0].Payload), `"state":"failed"`) {
+		t.Fatalf("failed-provisioning observations = %s", mustJSON(t, events))
+	}
+	cluster.mu.Lock()
+	terminating, serviceGone := cluster.terminating, cluster.service == nil
+	cluster.mu.Unlock()
+	if !terminating || !serviceGone {
+		t.Fatalf("failed pod was not cleaned up: terminating = %v, service gone = %v", terminating, serviceGone)
+	}
+}
+
 func TestKubernetesControlFrameConformance(t *testing.T) {
 	_, open := kubernetesFixture(t)
 	provider := "01a18301-0000-7000-8000-000000000018"

@@ -18,7 +18,7 @@ var operationsEmbedded embed.FS
 var Source = operationsSource()
 
 // CurrentVersion is the next-release fixture's migration version.
-const CurrentVersion int64 = 23
+const CurrentVersion int64 = 24
 
 // MinServeVersion keeps the next image compatible with the current schema
 // while every binary is rolled before migration (ADR-0011).

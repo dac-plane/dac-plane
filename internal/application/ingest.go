@@ -523,6 +523,16 @@ func (a entryApplier) environmentObserved(ctx context.Context, entry contracts.E
 			return 0, err
 		}
 	}
+	// A failed environment resource reported before the runtime was started is a
+	// definite provisioning failure: it must fail the Attempt rather than leave
+	// it waiting for a readiness that will never arrive.
+	if payload.State == lifecycle.RunFailed && attempt.State == lifecycle.AttemptProvisioning && !attempt.EnvironmentProvider.IsZero() {
+		if _, _, refusal, err := a.step.Attempt(ctx, a.event.Attempt, lifecycle.AttemptFail, ""); err != nil {
+			return 0, err
+		} else if refusal != nil {
+			return entryRefused, a.record(ctx, refusal)
+		}
+	}
 	if observation.Stopped() {
 		attempt, err := store.GetAttempt(ctx, a.uow, a.event.Tenant, a.event.Attempt)
 		if err != nil {

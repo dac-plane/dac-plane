@@ -318,7 +318,9 @@ func (a *Adapter) observe(ctx context.Context, req wire.Request) (wire.Reply, er
 		if err := checkPod(p, op, ""); err != nil {
 			return wire.Reply{}, err
 		}
-		if p.ready() {
+		if p.Status.Phase == "Failed" {
+			state = "failed"
+		} else if p.ready() {
 			state = "running"
 		}
 	}
@@ -429,6 +431,22 @@ func (a *Adapter) reconcileOperation(ctx context.Context, id string) error {
 	}
 	if err := checkPod(p, op, id); err != nil {
 		return err
+	}
+	if p.Status.Phase == "Failed" {
+		// Provisioning failed before readiness (image startup failure,
+		// exec-server exit, or expired activeDeadlineSeconds). Report the
+		// failure and remove the pod and Service so the attempt can fail and
+		// the task finish instead of waiting forever.
+		if _, err := a.record(op, "failed"); err != nil {
+			return err
+		}
+		if _, err := a.deletePod(ctx, op, id); err != nil {
+			return err
+		}
+		if _, err := a.deleteService(ctx, op.Tenant, id, podName(op.Attempt)); err != nil {
+			return err
+		}
+		return nil
 	}
 	if err := a.ensureService(ctx, p); err != nil {
 		return err
