@@ -45,6 +45,11 @@ func (p *waitPool) release(tenant string) {
 	if p.perTenant[tenant] > 0 {
 		p.perTenant[tenant]--
 	}
+	if p.perTenant[tenant] == 0 {
+		// Drop an exhausted tenant so a long-running surface does not keep an
+		// entry for every tenant that ever held a slot.
+		delete(p.perTenant, tenant)
+	}
 }
 
 // rateLimiter is a fixed-window limit per client key. It bounds the rate at
