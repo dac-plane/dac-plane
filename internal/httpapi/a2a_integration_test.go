@@ -29,6 +29,54 @@ import (
 	"github.com/dac-plane/dac-plane/internal/worker"
 )
 
+func TestSurfaceProvisionerPrincipalScope(t *testing.T) {
+	principal := mustID[ids.Principal](t)
+	s := newSurfaceWith(t, httpapi.Options{ProvisionerPrincipals: []ids.PrincipalID{principal}})
+	if _, err := s.provisioner.CreatePrincipal(s.ctx, s.tenant, principal, identity.PrincipalService); err != nil {
+		t.Fatal(err)
+	}
+	const service = "orchestrator"
+	if err := s.provisioner.BindIdentity(s.ctx, s.tenant, principal, s.issuer.URL(), service); err != nil {
+		t.Fatal(err)
+	}
+	s.registerRuntime(t)
+	created := s.do(t, call{method: http.MethodPost, path: "/agents", as: service, key: "provisioner-agent", body: s.agentBody("Reviewer")})
+	agent := decodeInto[lifecycle.Agent](t, created, http.StatusCreated)
+	path := "/agents/" + agent.ID.String()
+	s.do(t, call{method: http.MethodGet, path: path, as: service}).want(t, http.StatusOK)
+	updated := s.do(t, call{method: http.MethodPut, path: path, as: service, key: "revise-agent", ifMatch: created.header.Get("ETag"), body: s.agentBody("Reviewer v2")})
+	updated.want(t, http.StatusOK)
+	s.do(t, call{method: http.MethodGet, path: path + "/revisions/1", as: service}).want(t, http.StatusOK)
+	submit := s.submitBody()
+	submit.Agent, submit.Provider, submit.EnvironmentProvider = agent.ID, ids.ProviderID{}, ids.ProviderID{}
+	task := decodeInto[httpapi.TaskBody](t, s.do(t, call{method: http.MethodPost, path: "/tasks", as: service, key: "provisioner-task", body: submit}), http.StatusCreated)
+	taskPath := "/tasks/" + task.Task.ID.String()
+	s.do(t, call{method: http.MethodGet, path: taskPath, as: service}).want(t, http.StatusOK)
+	s.do(t, call{method: http.MethodGet, path: taskPath, as: "other"}).want(t, http.StatusNotFound)
+	s.do(t, call{method: http.MethodGet, path: taskPath + "/events", as: service}).want(t, http.StatusOK)
+	s.do(t, call{method: http.MethodPost, path: path + "/retire", as: service, key: "retire-agent", ifMatch: updated.header.Get("ETag"), body: struct{}{}}).want(t, http.StatusOK)
+	for _, route := range []call{
+		{method: http.MethodGet, path: "/providers"},
+		{method: http.MethodGet, path: "/events"},
+		{method: http.MethodGet, path: "/connections"},
+		{method: http.MethodPost, path: "/connections"},
+		{method: http.MethodPost, path: "/migration-passes"},
+		{method: http.MethodPost, path: "/authority-grants/" + mustID[ids.Grant](t).String() + "/revoke"},
+		{method: http.MethodPost, path: taskPath + "/spend-assertions"},
+	} {
+		route.as = service
+		s.do(t, route).want(t, http.StatusForbidden)
+	}
+	s.do(t, call{method: http.MethodGet, path: "/providers", as: "owner"}).want(t, http.StatusOK)
+	otherTenant, err := s.provisioner.CreateTenant(s.ctx, ids.TenantID{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	foreign := *s
+	foreign.tenant = otherTenant
+	foreign.do(t, call{method: http.MethodGet, path: "/agents", as: service}).want(t, http.StatusUnauthorized)
+}
+
 func TestSurfaceAgentCardDiscoveryLink(t *testing.T) {
 	s := newSurfaceWith(t, httpapi.Options{A2APublicOrigin: "https://a2a.example/"})
 	s.registerRuntime(t)

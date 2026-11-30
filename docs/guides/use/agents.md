@@ -58,9 +58,16 @@ its tasks stay readable, and its name is free for a new agent.
 
 ## Provision agents from an orchestrator
 
-Register the runtime and environment for the tenant. Create a dedicated service principal with `provision principal`
-using `-kind service`, and bind the orchestrator's OIDC issuer and subject with `provision bind`. Use its access token
-for the Surface API audience. See [the provisioning commands](../reference/cli.md#provision).
+Register the runtime and environment for the tenant. Create a dedicated service principal using
+`provision principal -kind service`. Set `DAC_SURFACE_PROVISIONER_PRINCIPALS` to that principal UUID on every
+Surface API replica, then bind the orchestrator's OIDC issuer and subject with `provision bind`. Use an access
+token for the Surface API audience. See [the provisioning commands](../reference/cli.md#provision) and
+[the configuration reference](../reference/configuration.md#dac-plane).
+
+A scoped service principal can manage agent records, submit and read its tasks, and handle task events,
+artifacts, cancellation, questions, decisions, and reviews. Surface API requests outside that scope return 403.
+Use a separate operator credential to discover providers, manage connections, or approve additional spend.
+Keep the service principal's reads owner-scoped by leaving tenant-reader access unset.
 
 The orchestrator uses the same agent routes as other Surface API clients. Save the returned `agent_id` and use it to
 read the agent and its revisions. Keep the `Idempotency-Key` with each logical write so retries reuse the same key and
@@ -69,7 +76,7 @@ those writes. Other principals in the same tenant may read the agent, so give an
 its own tenant.
 
 `active` means the record can be named in a task submission. For A2A routing, an orchestrator also needs an agent-card
-URL and a reachable A2A endpoint. That integration is tracked in [#187](https://github.com/dac-plane/dac-plane/issues/187).
+URL and a reachable A2A endpoint. See [Deploy an A2A surface](a2a-surface.md).
 
 ## Delegate a task
 

@@ -23,6 +23,7 @@ use.
 | `DAC_TLS_KEY_FILE` | to serve | | PEM private key for `DAC_TLS_CERT_FILE`. |
 | `DAC_SURFACE_ADDR` | no | `:8443` | Listen address of the Surface API, as `host:port`. |
 | `DAC_A2A_PUBLIC_ORIGIN` | no | | HTTPS origin of the deployed A2A surface. Enables `Link` discovery on active agent record responses. |
+| `DAC_SURFACE_PROVISIONER_PRINCIPALS` | for a scoped orchestrator | | Comma-separated service principal UUIDs limited to agent provisioning and delegated task routes. Set the same list on every Surface API replica before enabling the principals' OIDC bindings. |
 | `DAC_ADAPTER_ADDR` | no | `:9443` | Listen address of the adapter endpoint, as `host:port`. |
 | `DAC_OPS_ADDR` | no | `127.0.0.1:8081` | Listen address of the operations listener (health and readiness). On loopback it serves plain HTTP; on any other address it serves TLS. |
 | `DAC_CONNECTOR_GATEWAY_URL` | no | | Runtime-reachable HTTPS `/connectors/mcp` endpoint; enable with the signing key. |

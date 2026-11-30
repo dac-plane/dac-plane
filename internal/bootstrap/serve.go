@@ -88,7 +88,10 @@ func (application *Application) Serve(ctx context.Context, cfg config.Config, op
 	if err != nil {
 		return err
 	}
-	options := httpapi.Options{Connectors: application.adapters, ArtifactStores: application.adapters, A2APublicOrigin: cfg.A2APublicOrigin}
+	options := httpapi.Options{
+		Connectors: application.adapters, ArtifactStores: application.adapters, A2APublicOrigin: cfg.A2APublicOrigin,
+		ProvisionerPrincipals: cfg.SurfaceProvisionerPrincipals,
+	}
 	if len(cfg.ArtifactDownloadOrigins) > 0 {
 		var roots *x509.CertPool
 		if cfg.ArtifactDownloadCAFile != "" {

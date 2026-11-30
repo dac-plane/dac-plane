@@ -41,9 +41,12 @@ orchestrator needs an end-to-end check against that orchestrator.
 The Surface API validates the caller's OIDC bearer and resolves it to the tenant principal. The
 gateway delegates those checks to the configured Surface API, using a bearer intended for that API.
 It forwards the bearer only to its configured upstream HTTPS origin and rejects upstream redirects.
-The token never goes to providers, generated artifact URLs or logs. The dedicated service principal
-used for agent provisioning is separate from any product feature that acts on behalf of a person.
-Shared-tenant routing needs operation and owner restrictions with cross-principal tests.
+The token never goes to providers, generated artifact URLs or logs. An operator lists the
+orchestrator's dedicated service principal IDs in `DAC_SURFACE_PROVISIONER_PRINCIPALS` on every
+Surface API replica. The API refuses operations outside the provisioning and delegated-task routes
+for those IDs. The configured scope adds no authority. The caller still needs a tenant binding and
+the authority of the task or agent owner. Agents are discoverable within their tenant, so use a
+dedicated tenant when agents need separate visibility.
 
 ## Task projection
 

@@ -18,10 +18,10 @@ Work locally in this order, with a verified checkpoint at each boundary.
   alone cannot satisfy that interface. The orchestrator's current client source supports standard
   A2A 1.0 cards and JSON-RPC. Run interoperability checks for the particular interface this surface
   advertises.
-- A dedicated service principal can be bound to one tenant now. Agent writes are creator-scoped and
-  ordinary task operations use ownership. The current Surface authenticator has no operation-level
-  agents-and-tasks credential scope. A dedicated tenant and unprivileged binding bound the first
-  slice. Before sharing a tenant, agree on enforceable route restrictions and owner isolation.
+- A dedicated service principal is bound to a tenant. `DAC_SURFACE_PROVISIONER_PRINCIPALS` limits
+  configured IDs to the provisioning and delegated-task routes, and the usual owner checks apply.
+  A dedicated tenant also separates agent discovery. The native orchestrator still needs to map
+  its owners and spending accounts to credentials and task authorization.
 - dac-plane records a role and standing instructions today. Agent descriptions and reusable skills
   have their own tickets. A card can use the role as its public description and needs a source for
   advertised skills. Standing instructions are private.
@@ -59,10 +59,9 @@ Work locally in this order, with a verified checkpoint at each boundary.
 | Gap | When it blocks |
 |---|---|
 | Routable readiness and 1.0 binding in the native orchestrator | Native orchestrator routing |
-| Per-owner binding and spending account, route-level service restrictions, and reversible suspend | Shared-tenant use of the native provisioner |
-| Public card skills, and optional agent description | Card conformance and discovery |
-| Authenticated follow-up semantics, review actions and artifact representation | A2A work beyond the first message |
-| Live Kubernetes command and egress verification | Kubernetes deployment without E2B |
+| Per-owner credential binding, spending account, and reversible suspend | Shared-tenant use of the native provisioner |
+| Durable conversation history | A2A clients that request `historyLength` |
+| A visible immutable proposal for additional approval sources | Approving actions beyond the supported connector flow |
 
 The first checkpoint is observable provisioning against the public API. The A2A surface and the
 Kubernetes adapter each have an independent end-to-end gate.
@@ -116,8 +115,10 @@ The standalone provisioning client does not implement the native `AgentProvision
 Native wiring depends on a shared mapping for agent readiness, per-owner credentials and spending,
 and suspend. A2A clients use dac-plane's structured
 interaction data for replies. An owner can approve a visible connector proposal once by echoing its
-digest. General action approval grants, message history, and exact task-list totals remain outside
-the verified flow. The release pipeline still needs to produce the signed image digest.
+digest. The HTTPS integration suite verifies approval and denial, including an incorrect digest and
+an attempt by a tenant reader to read the proposal. Filtered task totals, paging, status, update
+time, and artifact inclusion have integration coverage. General action approval and durable message
+history remain open. The release pipeline still needs to produce the signed image digest.
 
 ## Kubernetes environment checkpoint
 
@@ -125,6 +126,9 @@ the verified flow. The release pipeline still needs to produce the signed image 
 test proved deterministic pod creation, replay across a restart, recovery when a create response
 is lost, and separate readiness and deletion evidence. It also verified the workload and proxy
 policy manifests. The arm64 build, Dockerfile check, E2B regression tests and existing adapter
-protocol conformance suites passed. The [deployment guide](../docs/guides/deploy/kubernetes-environments.md)
-defines the remaining live checks. The local kind node image download has not completed, so live
-command execution, RuntimeClass behavior, and CNI enforcement remain unverified.
+protocol conformance suites passed. The [live kind run](https://github.com/dac-plane/dac-plane/actions/runs/46310541107/job/141495791612)
+verified one pod per attempt, RuntimeClass selection, command execution through authenticated WSS,
+egress through the named proxy port, absent service-account token and TLS-key mounts in the
+workload, and observed deletion of the pod and Service on stop. Production deployments qualify
+their own RuntimeClass and network policy implementation. See the
+[deployment guide](../docs/guides/deploy/kubernetes-environments.md).
