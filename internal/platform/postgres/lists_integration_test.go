@@ -4,6 +4,7 @@ package postgres_test
 
 import (
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
@@ -42,6 +43,69 @@ func TestProviderNameSurvivesRegisteringAgainWithoutOne(t *testing.T) {
 	if got := nameOf(); got != "Codex on Camer" {
 		t.Fatalf("name after renaming = %q", got)
 	}
+}
+
+// A conversation is its first task and the tasks that joined it. The first task
+// belongs to it whether or not it recorded a message of its own.
+func TestTaskListingByContext(t *testing.T) {
+	ctx, pool := setupTestDB(t)
+	f := seedTenant(t, ctx, pool)
+	at := time.Now().UTC().Truncate(time.Microsecond)
+	var recorded, recordedReply, unrecorded, unrecordedReply, alone ids.TaskID
+	inTx(t, ctx, pool, func(uow *store.UnitOfWork) {
+		add := func(second int) ids.TaskID {
+			return createTask(t, ctx, uow, f, at.Add(time.Duration(second)*time.Second)).ID
+		}
+		record := func(task, conversation ids.TaskID) {
+			if err := store.InsertTaskMessage(ctx, uow, f.tenant, task, store.TaskMessage{Context: conversation, ID: task.String()}); err != nil {
+				t.Fatalf("InsertTaskMessage() error = %v", err)
+			}
+		}
+		recorded, recordedReply, unrecorded, unrecordedReply, alone = add(1), add(2), add(3), add(4), add(5)
+		record(recorded, recorded)
+		record(recordedReply, recorded)
+		record(unrecordedReply, unrecorded)
+	})
+	check := func(name string, conversation ids.TaskID, want ...ids.TaskID) {
+		t.Helper()
+		filter := store.TaskFilter{Context: conversation, IncludeContexts: true}
+		positions, err := store.ListTaskPositions(ctx, pool, f.tenant, filter, nil, 10)
+		if err != nil {
+			t.Fatalf("%s: ListTaskPositions() error = %v", name, err)
+		}
+		var got []ids.TaskID
+		for _, p := range positions {
+			got = append(got, p.Task)
+		}
+		if !slices.Equal(got, want) {
+			t.Fatalf("%s: tasks = %v, want %v", name, got, want)
+		}
+		total, err := store.CountTasks(ctx, pool, f.tenant, filter)
+		if err != nil || total != int64(len(want)) {
+			t.Fatalf("%s: CountTasks() = %d, %v, want %d", name, total, err, len(want))
+		}
+	}
+	check("first task with a message", recorded, recordedReply, recorded)
+	check("first task without a message", unrecorded, unrecordedReply, unrecorded)
+	check("task on its own", alone, alone)
+	check("later task is not a conversation", recordedReply)
+	check("unknown conversation", mustID[ids.Task](t))
+
+	// The next page of a conversation starts after the cursor.
+	page, err := store.ListTaskPositions(ctx, pool, f.tenant, store.TaskFilter{Context: recorded}, nil, 1)
+	if err != nil || len(page) != 1 || page[0].Task != recordedReply {
+		t.Fatalf("first page = %v, %v", page, err)
+	}
+	page, err = store.ListTaskPositions(ctx, pool, f.tenant, store.TaskFilter{Context: recorded}, &page[0], 1)
+	if err != nil || len(page) != 1 || page[0].Task != recorded {
+		t.Fatalf("second page = %v, %v", page, err)
+	}
+
+	// Before the message schema every task is its own conversation (ADR-0011).
+	if _, err := pool.Exec(ctx, `update goose_db_version set is_applied = false where version_id >= 21`); err != nil {
+		t.Fatal(err)
+	}
+	check("before the message schema", recordedReply, recordedReply)
 }
 
 // A binary serving schema 19 during a rollout lists providers without names and

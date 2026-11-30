@@ -37,12 +37,26 @@ type TaskFilter struct {
 func taskListingSource(ctx context.Context, q Querier, filter TaskFilter) (string, string, error) {
 	source := " from task t"
 	contextID := "t.task_id"
+	// $6 stays in the query without a context filter so the numbering holds.
+	inContext := "$6::uuid is null"
+	if !filter.Context.IsZero() {
+		inContext = "t.task_id = $6::uuid"
+	}
 	if !filter.Context.IsZero() || filter.IncludeContexts {
 		available, err := taskMessagesAvailable(ctx, q)
 		if err != nil {
 			return "", "", err
 		}
-		if available {
+		if available && !filter.Context.IsZero() {
+			// Selecting the members by identifier uses the context index. The
+			// first task belongs to its conversation without a message too.
+			inContext = `t.task_id in (
+				select task_id from task_message where tenant_id = $1 and context_id = $6::uuid
+				union all
+				select $6::uuid where not exists (
+					select 1 from task_message where tenant_id = $1 and task_id = $6::uuid))`
+		}
+		if available && filter.IncludeContexts {
 			source += " left join task_message m using (tenant_id, task_id)"
 			contextID = "coalesce(m.context_id, t.task_id)"
 		}
@@ -53,7 +67,7 @@ func taskListingSource(ctx context.Context, q Querier, filter TaskFilter) (strin
 		  and ($3::text[] is null or t.state = any($3::text[]))
 		  and ($4::text is null or to_jsonb(t)->>'agent_id' = $4::text)
 		  and ($5::timestamptz is null or t.updated_at >= $5::timestamptz)
-		  and ($6::uuid is null or ` + contextID + ` = $6::uuid)`, contextID, nil
+		  and ` + inContext, contextID, nil
 }
 
 func (filter TaskFilter) args(tenant ids.TenantID) []any {

@@ -143,6 +143,17 @@ func TestWorkLifecycleUsesSurfaceAPI(t *testing.T) {
 			"configuration": map[string]bool{"returnImmediately": true},
 		}
 	}
+	// A context ID names a conversation, so a reply without a task ID answers nothing.
+	untargeted := follow("untargeted", map[string]any{"action": "answer", "attentionId": otherID,
+		"attentionVersion": 2, "answers": map[string][]string{"scope": {"unit"}}})
+	delete(untargeted["message"].(map[string]any), "taskId")
+	body, err := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 1, "method": "SendMessage", "params": untargeted})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := request(h, "POST", path+"/rpc", "owner", "1.0", string(body)).Body.String(); !strings.Contains(got, `"code":-32005`) {
+		t.Fatalf("reply without a task ID = %s", got)
+	}
 	if got := call("SendMessage", follow("answer", map[string]any{"action": "answer", "attentionId": otherID,
 		"attentionVersion": 2, "answers": map[string][]string{"scope": {"unit"}}})); !strings.Contains(got, "revisionId") {
 		t.Fatalf("answer did not expose the review %s", got)

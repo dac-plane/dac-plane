@@ -177,9 +177,6 @@ func (h *handler) sendMessage(w http.ResponseWriter, r *http.Request, e endpoint
 		writeRPCError(w, call.ID, -32602, "Invalid context identifier")
 		return
 	}
-	if id == "" && len(args.Message.Parts) == 1 && args.Message.Parts[0].Data != nil {
-		id = args.Message.Context
-	}
 	if id != "" {
 		if !validID(id) {
 			writeTaskError(w, call.ID, http.StatusNotFound)
@@ -192,7 +189,7 @@ func (h *handler) sendMessage(w http.ResponseWriter, r *http.Request, e endpoint
 		var parts []string
 		for _, p := range args.Message.Parts {
 			if p.Text == nil || p.Data != nil || p.Raw != nil || p.URL != nil {
-				writeRPCError(w, call.ID, -32005, "New tasks require text parts")
+				writeRPCError(w, call.ID, -32005, "New tasks require text parts; a reply requires taskId")
 				return
 			}
 			parts = append(parts, *p.Text)
