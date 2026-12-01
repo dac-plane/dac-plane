@@ -31,6 +31,7 @@ const (
 	EntryEnvironmentObserved = "environment.observed"
 	EntryOperationOutcome    = "operation_outcome"
 	EntryAttentionRequested  = "attention.requested"
+	EntryToolEffect          = "tool.effect"
 	EntryDecisionConsumed    = "decision.consumed"
 	EntryRuntimeStopped      = "runtime.stopped"
 	EntryResultProposed      = "result.proposed"
@@ -64,7 +65,7 @@ func ClassifyEntry(kind string) EntryClass {
 	case slices.Contains([]string{
 		EntryRuntimeStarted, EntryTurnStarted, EntryTurnFinished, EntryEnvironmentObserved,
 		EntryOperationOutcome, EntryAttentionRequested, EntryDecisionConsumed, EntryRuntimeStopped, EntryResultProposed,
-		EntryUsageReported,
+		EntryUsageReported, EntryToolEffect,
 	}, kind):
 		return EntryApply
 	case slices.Contains(progressKinds, kind):

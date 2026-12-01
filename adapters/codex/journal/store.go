@@ -54,6 +54,7 @@ type Decision struct {
 }
 type NativeRequest struct {
 	NativeRef, Operation, Method, Session string
+	EvidenceDigest                        string
 	RequestID                             json.RawMessage
 }
 type Artifact struct {
@@ -236,46 +237,65 @@ func (s *Store) Fence(id string) error {
 	})
 }
 
+// Observation is a provider event and its stable native key.
+type Observation struct {
+	Native, Kind string
+	Payload      any
+}
+
 func (s *Store) AppendEvent(operation, native, kind string, payload any) (uint64, error) {
-	raw, err := json.Marshal(payload)
+	seqs, err := s.AppendEvents(operation, Observation{Native: native, Kind: kind, Payload: payload})
 	if err != nil {
 		return 0, err
 	}
-	var seq uint64
+	return seqs[0], nil
+}
+
+// AppendEvents publishes related observations in the same journal transaction,
+// so a subscriber can read the approval and its effect in the same frame.
+func (s *Store) AppendEvents(operation string, observations ...Observation) ([]uint64, error) {
+	sequences := make([]uint64, len(observations))
 	created := false
-	err = s.db.Update(func(tx *bolt.Tx) error {
-		nativeKey := []byte(operation + "\x00" + native)
-		n := tx.Bucket(nativeBucket)
-		if existing := n.Get(nativeKey); existing != nil {
-			seq = binary.BigEndian.Uint64(existing)
-			return nil
-		}
-		root := tx.Bucket(eventsBucket)
-		b, err := root.CreateBucketIfNotExists([]byte(operation))
+	err := s.db.Update(func(tx *bolt.Tx) error {
+		bucket, err := tx.Bucket(eventsBucket).CreateBucketIfNotExists([]byte(operation))
 		if err != nil {
 			return err
 		}
-		seq = uint64(b.Stats().KeyN + 1)
-		entry := wire.Entry{Sequence: seq, UpdatedSequence: seq, Kind: kind, PayloadHash: Hash(raw), Payload: raw}
-		encoded, err := json.Marshal(entry)
-		if err != nil {
-			return err
+		native := tx.Bucket(nativeBucket)
+		next := uint64(bucket.Stats().KeyN) + 1
+		for i, observation := range observations {
+			nativeKey := []byte(operation + "\x00" + observation.Native)
+			if existing := native.Get(nativeKey); existing != nil {
+				sequences[i] = binary.BigEndian.Uint64(existing)
+				continue
+			}
+			raw, err := json.Marshal(observation.Payload)
+			if err != nil {
+				return err
+			}
+			entry := wire.Entry{Sequence: next, UpdatedSequence: next, Kind: observation.Kind, PayloadHash: Hash(raw), Payload: raw}
+			encoded, err := json.Marshal(entry)
+			if err != nil {
+				return err
+			}
+			key := make([]byte, 8)
+			binary.BigEndian.PutUint64(key, next)
+			if err := bucket.Put(key, encoded); err != nil {
+				return err
+			}
+			if err := native.Put(nativeKey, key); err != nil {
+				return err
+			}
+			sequences[i] = next
+			next++
+			created = true
 		}
-		key := make([]byte, 8)
-		binary.BigEndian.PutUint64(key, seq)
-		if err = b.Put(key, encoded); err != nil {
-			return err
-		}
-		if err = n.Put(nativeKey, key); err != nil {
-			return err
-		}
-		created = true
 		return nil
 	})
 	if err == nil && created {
 		s.signal()
 	}
-	return seq, err
+	return sequences, err
 }
 func (s *Store) EventsAfter(operation string, after uint64) ([]wire.Entry, error) {
 	var out []wire.Entry
@@ -368,7 +388,8 @@ func (s *Store) PutNativeRequest(r NativeRequest) error {
 			if err := json.Unmarshal(raw, &old); err != nil {
 				return err
 			}
-			if old.Operation != r.Operation || old.Method != r.Method {
+			if old.Operation != r.Operation || old.Method != r.Method ||
+				(old.EvidenceDigest != "" && old.EvidenceDigest != r.EvidenceDigest) {
 				return ErrPayloadMismatch
 			}
 		}

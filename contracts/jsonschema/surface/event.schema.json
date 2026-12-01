@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "Event",
-  "description": "One committed lifecycle event. record_version is the record's own gapless revision.",
+  "description": "One committed lifecycle event. record_version is the record's own gapless revision. An attention create event announces a pending request.",
   "type": "object",
   "required": [
     "cursor",
@@ -63,6 +63,15 @@
       "$ref": "../identity/common.schema.json#/$defs/timestamp"
     }
   },
+  "allOf": [
+    {
+      "if": {"properties": {"record_kind": {"const": "attention_request"}, "event": {"const": "create"}}},
+      "then": {
+        "required": ["task_id", "to_state"],
+        "properties": {"from_state": {"const": "pending"}, "to_state": {"const": "pending"}, "record_version": {"const": 1}}
+      }
+    }
+  ],
   "$defs": {
     "cursor": {
       "description": "Opaque, resumable position in one stream: a cursor from another stream or tenant is reset.",

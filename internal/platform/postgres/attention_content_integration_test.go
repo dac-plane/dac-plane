@@ -39,7 +39,7 @@ func TestQuestionAndAnswerTextRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewAttentionRequest() error = %v", err)
 	}
-	if _, _, err := store.InsertAttention(ctx, uow, request); err != nil {
+	if _, _, err := store.InsertAttention(ctx, uow, request, lifecycle.Actor{Kind: lifecycle.ActorSystem}); err != nil {
 		t.Fatalf("InsertAttention() error = %v", err)
 	}
 	emptyRequest, err := lifecycle.NewAttentionRequest(lifecycle.AttentionRequest{
@@ -50,7 +50,7 @@ func TestQuestionAndAnswerTextRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewAttentionRequest() error = %v", err)
 	}
-	if _, _, err := store.InsertAttention(ctx, uow, emptyRequest); err != nil {
+	if _, _, err := store.InsertAttention(ctx, uow, emptyRequest, lifecycle.Actor{Kind: lifecycle.ActorSystem}); err != nil {
 		t.Fatalf("InsertAttention() error = %v", err)
 	}
 

@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/dac-plane/dac-plane/adapterkit/wire"
 	"github.com/dac-plane/dac-plane/internal/application"
 	"github.com/dac-plane/dac-plane/internal/contracts"
 	"github.com/dac-plane/dac-plane/internal/identity"
@@ -248,11 +249,15 @@ func TestSurfaceSchemasAcceptGoResponses(t *testing.T) {
 		t.Fatal("submission body exposes provider error text")
 	}
 	history := []store.TaskInteraction{{ID: task.String(), Kind: "brief", Content: json.RawMessage(`{"objective":"Update the fixture"}`)}}
+	attention := newID[ids.Attention](t)
+	proposal := wire.ActionProposal{Action: "process.exec", Command: "git status --short", CWD: "/workspace", EvidenceDigest: string(identity.DigestOf([]byte("provider input")))}
+	created := store.StreamEvent{Position: 9, Tenant: tenant, Task: task, Record: lifecycle.RecordAttention, RecordID: attention.Untyped(), Event: "create", From: "pending", To: "pending", Version: 1, OccurredAt: testNow}
 	for name, response := range map[string]struct {
 		schema string
 		body   any
 	}{
 		"connector proposal":    {"connector-proposal.schema.json", ConnectorProposalBody{Attention: newID[ids.Attention](t), AttentionVersion: 1, Operation: newID[ids.Operation](t), Connection: connection.ID, Tool: "get_issue", Input: json.RawMessage(`{"number":7}`), InputDigest: identity.DigestOf([]byte(`{"number":7}`))}},
+		"action proposal":       {"action-proposal.schema.json", ActionProposalBody{Attention: attention, AttentionVersion: 1, Scope: identity.Scope{Class: identity.ScopeGlobal}, ActionDigest: identity.Digest(proposal.Digest()), Proposal: proposal}},
 		"task list":             {"task-list.schema.json", TaskListBody{Tasks: []lifecycle.Task{delegated}, NextCursor: formatTaskCursor(application.TaskCursor{CreatedAt: testNow, Task: delegated.ID})}},
 		"last task page":        {"task-list.schema.json", TaskListBody{Tasks: []lifecycle.Task{}}},
 		"provider list":         {"provider-list.schema.json", ProviderListBody{Providers: []ProviderBody{{Provider: newID[ids.Provider](t), Role: contracts.RoleRuntime, Name: "Codex on Camer", HarnessMode: lifecycle.HarnessLive}, {Provider: newID[ids.Provider](t), Role: contracts.RoleEnvironment}}}},
@@ -272,6 +277,7 @@ func TestSurfaceSchemasAcceptGoResponses(t *testing.T) {
 		"cancel":                {"cancel-result.schema.json", CancelBody{Task: task.String(), State: "cancelling"}},
 		"decision":              {"decision-result.schema.json", DecisionBody{Attention: newID[ids.Attention](t).String(), Decision: newID[ids.Decision](t).String(), Kind: "deny", State: "decided"}},
 		"event page":            {"event-page.schema.json", eventPageBody(application.EventPage{Events: []store.StreamEvent{event, outside}, Next: application.EventCursor{Generation: 1, Position: 8, Stream: application.StreamTag(tenant, ids.TaskID{})}})},
+		"attention creation":    {"event.schema.json", eventBody(application.EventCursor{Generation: 1, Stream: application.StreamTag(tenant, task)}, created)},
 		"reset page":            {"event-page.schema.json", eventPageBody(application.EventPage{Next: application.EventCursor{Generation: 1, Stream: application.StreamTag(tenant, task)}, Reset: true})},
 		"problem":               {"problem.schema.json", problemFor(application.ErrNotFound)},
 		"problem 412":           {"problem.schema.json", problemFor(&lifecycle.TransitionError{Code: lifecycle.RejectVersionConflict})},

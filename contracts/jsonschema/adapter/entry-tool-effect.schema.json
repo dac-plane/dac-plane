@@ -1,0 +1,12 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ActionEffect",
+  "description": "Payload of a tool.effect entry following the attention.requested entry it describes.",
+  "type": "object",
+  "required": ["native_ref", "proposal"],
+  "additionalProperties": false,
+  "properties": {
+    "native_ref": {"$ref": "../lifecycle/common.schema.json#/$defs/nativeRef"},
+    "proposal": {"$ref": "action-proposal.schema.json"}
+  }
+}

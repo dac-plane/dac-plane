@@ -571,7 +571,7 @@ func GetAttention(ctx context.Context, q Querier, tenant ids.TenantID, id ids.At
 }
 
 // InsertAttention persists a new attention request with replay comparison.
-func InsertAttention(ctx context.Context, u *UnitOfWork, request lifecycle.AttentionRequest) (lifecycle.AttentionRequest, bool, error) {
+func InsertAttention(ctx context.Context, u *UnitOfWork, request lifecycle.AttentionRequest, actor lifecycle.Actor) (lifecycle.AttentionRequest, bool, error) {
 	if err := request.Validate(); err != nil {
 		return lifecycle.AttentionRequest{}, false, err
 	}
@@ -597,7 +597,15 @@ func InsertAttention(ctx context.Context, u *UnitOfWork, request lifecycle.Atten
 				return request, false, err
 			}
 		}
-		return request, false, nil
+		auditID, err := ids.New[ids.Audit]()
+		if err != nil {
+			return request, false, err
+		}
+		change := lifecycle.Change{
+			Tenant: request.Tenant, Record: lifecycle.RecordAttention, RecordID: request.ID.Untyped(),
+			Event: "create", From: string(request.State), To: string(request.State), Version: request.Version,
+		}
+		return request, false, appendHistory(ctx, u, change, change.Audit(auditID, actor, request.CreatedAt), nil)
 	}
 	stored, loadErr := GetAttention(ctx, u, request.Tenant, request.ID)
 	if isNotFound(loadErr) {

@@ -183,12 +183,12 @@ func TestRollingUpgradeAcrossMigration(t *testing.T) {
 	h.compose("run", "--rm", "--no-deps", "migrate-next")
 	h.health("replica-a")
 	h.health("replica-b")
-	if version := h.sql("select max(version_id) from goose_db_version where is_applied"); version != "24" {
-		t.Fatalf("schema version = %q, want 24", version)
+	if version := h.sql("select max(version_id) from goose_db_version where is_applied"); version != "25" {
+		t.Fatalf("schema version = %q, want 25", version)
 	}
 	output, err := h.composeOutput("run", "--rm", "--no-deps", "old-schema-check")
 	if err == nil || !strings.Contains(output, "schema version is outside the range") {
-		t.Fatalf("old image at schema 24 = %v, output %q", err, output)
+		t.Fatalf("old image at schema 25 = %v, output %q", err, output)
 	}
 	// This question was raised while the database was still at schema 18, so it
 	// has no stored text and is answered by digest alone (ADR-0011, ADR-0026).
