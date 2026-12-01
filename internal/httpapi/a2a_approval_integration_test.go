@@ -189,7 +189,17 @@ func TestA2ARuntimeApprovalAndDenial(t *testing.T) {
 			if len(decided.Task.Status.Message.Parts) != 0 {
 				t.Fatalf("recorded decision still offered an approval: %+v", decided)
 			}
+			first := readAttention()
+			send("owner", "decision", map[string]any{"data": confirmation}, 0)
+			send("owner", "different-message-id", map[string]any{"data": confirmation}, -32602)
+			confirmation["scope"] = identity.Scope{Class: scope.Class, Target: "different-workspace"}
+			send("owner", "decision", map[string]any{"data": confirmation}, -32602)
+			confirmation["scope"] = action["scope"]
+			if replayed := readAttention(); replayed.Version != first.Version || replayed.Decision != first.Decision {
+				t.Fatalf("retry changed the recorded approval: before=%+v after=%+v", first, replayed)
+			}
 			completeA2AApproval(t, s, sub, readAttention, tc.decision, nativeRef, session)
+			send("owner", "decision", map[string]any{"data": confirmation}, 0)
 			review, raw := rpc(t, "owner", "GetTask", get, 0)
 			if review.Status.State != "TASK_STATE_INPUT_REQUIRED" || len(review.Status.Message.Parts) != 2 ||
 				review.Status.Message.Parts[1].Data["action"] != "review" {

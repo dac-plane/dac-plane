@@ -28,6 +28,12 @@ On a match, send just the decision kind with the confirmed version in
 `If-Match`. The Surface API owns the final responder, version, expiry and
 policy checks and derives any one-time grant from the stored request.
 
+Once a decision is recorded, verify an earlier version's confirmation
+against the attention's immutable digest and scope. The Surface API can
+then replay the same principal's recorded command with the original
+message ID, decision kind, and request version. A fresh command cannot
+decide a closed request.
+
 Connector approvals keep the existing `inputDigest` confirmation. When a
 runtime has no readable scoped proposal, a responder can deny through A2A
 and can use the Surface API to make any other supported decision. A tenant

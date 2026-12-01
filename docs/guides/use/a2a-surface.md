@@ -103,6 +103,7 @@ path. Show those fields and `scope` to the responder. Echo the proposal's `actio
 `scope` object (its `class` and any `target`) on either decision. Read the task again if the
 version or confirmation is rejected. The responder sees the proposal. A tenant reader may see the
 task waiting for input without the proposal.
+If the reply's response is lost, resend it with the same message ID and confirmation fields.
 
 For a connector proposal, echo `inputDigest` when choosing `approve_once`. When the runtime
 provides no scoped exact action, A2A offers only `deny`, without confirmation fields. This includes

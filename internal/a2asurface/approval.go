@@ -45,14 +45,25 @@ type approvalConfirmation struct {
 	Scope        *approvalScope `json:"scope"`
 }
 
+func (c approvalConfirmation) matchesAction(digest string, scope approvalScope) bool {
+	return c.InputDigest == "" && digest != "" && c.ActionDigest == digest &&
+		scope != (approvalScope{}) && c.Scope != nil && *c.Scope == scope
+}
+
 func (h *handler) matchesApproval(ctx context.Context, e endpoint, a attentionRecord, version uint64, decision string, c approvalConfirmation) bool {
 	if decision != "approve_once" && decision != "deny" {
 		return false
 	}
+	// The proposal read closes when the decision is recorded. Use the
+	// immutable confirmation fields on the attention record for retries.
+	// Only the original principal's key and decision payload can replay at
+	// the Surface API. A fresh command cannot decide a closed request.
+	if validID(a.Decision) && version < a.Version && c.matchesAction(a.ActionDigest, a.Scope) {
+		return true
+	}
 	switch proposal, status := h.actionProposal(ctx, e, a); status {
 	case http.StatusOK:
-		return version == proposal.AttentionVersion && c.InputDigest == "" &&
-			c.ActionDigest == proposal.ActionDigest && c.Scope != nil && *c.Scope == proposal.Scope
+		return version == proposal.AttentionVersion && c.matchesAction(proposal.ActionDigest, proposal.Scope)
 	case http.StatusNotFound:
 		if c.ActionDigest != "" || c.Scope != nil {
 			return false

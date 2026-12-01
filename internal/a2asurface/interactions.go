@@ -14,12 +14,14 @@ import (
 )
 
 type attentionRecord struct {
-	ID           string `json:"attention_id"`
-	Task         string `json:"task_id"`
-	Kind         string `json:"kind"`
-	State        string `json:"state"`
-	ActionDigest string `json:"action_digest"`
-	Version      uint64 `json:"version"`
+	ID           string        `json:"attention_id"`
+	Task         string        `json:"task_id"`
+	Kind         string        `json:"kind"`
+	State        string        `json:"state"`
+	ActionDigest string        `json:"action_digest"`
+	Scope        approvalScope `json:"scope"`
+	Version      uint64        `json:"version"`
+	Decision     string        `json:"decision_id"`
 }
 
 type connectorProposal struct {
