@@ -378,7 +378,7 @@ func approvalFixture(t *testing.T, ctx context.Context, uow *store.UnitOfWork, f
 	if err != nil {
 		t.Fatalf("NewAttentionRequest() error = %v", err)
 	}
-	stored, replayed, err := store.InsertAttention(ctx, uow, request)
+	stored, replayed, err := store.InsertAttention(ctx, uow, request, lifecycle.Actor{Kind: lifecycle.ActorSystem})
 	if err != nil || replayed {
 		t.Fatalf("InsertAttention() = %v, %v, %v", stored, replayed, err)
 	}

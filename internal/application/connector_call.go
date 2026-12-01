@@ -368,7 +368,7 @@ func callConnector(ctx context.Context, pool *pgxpool.Pool, tenant ids.TenantID,
 		if err != nil {
 			return call, err
 		}
-		if _, _, err := store.InsertAttention(ctx, u, attention); err != nil {
+		if _, _, err := store.InsertAttention(ctx, u, attention, tr.Actor); err != nil {
 			return call, err
 		}
 		if _, _, err := store.InsertAttentionNative(ctx, u, store.AttentionNative{Tenant: tenant, Provider: c.Provider, NativeRef: "connector:" + call.Operation.String(), Attention: id, ActionClass: request.Action, CreatedAt: now}); err != nil {

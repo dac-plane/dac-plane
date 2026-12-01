@@ -107,7 +107,7 @@ func (f *fixture) arrangeDecidedAttention(t *testing.T, ctx context.Context, at 
 	if err != nil {
 		t.Fatalf("NewAttentionRequest() error = %v", err)
 	}
-	if _, replayed, err := store.InsertAttention(ctx, uow, request); err != nil || replayed {
+	if _, replayed, err := store.InsertAttention(ctx, uow, request, f.actor); err != nil || replayed {
 		t.Fatalf("InsertAttention() = %v, %v", replayed, err)
 	}
 	if _, replayed, err := store.InsertAttentionNative(ctx, uow, store.AttentionNative{

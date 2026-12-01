@@ -1,0 +1,15 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "AttentionActionProposal",
+  "description": "Exact proposed effect for a pending action approval, visible to its responders.",
+  "type": "object",
+  "required": ["attention_id", "attention_version", "action_digest", "proposal"],
+  "additionalProperties": false,
+  "properties": {
+    "attention_id": {"$ref": "../identity/common.schema.json#/$defs/uuidv7"},
+    "attention_version": {"type": "integer", "minimum": 1},
+    "scope": {"$ref": "../identity/common.schema.json#/$defs/scope"},
+    "action_digest": {"$ref": "../identity/common.schema.json#/$defs/digest"},
+    "proposal": {"$ref": "../adapter/action-proposal.schema.json"}
+  }
+}

@@ -213,3 +213,22 @@ the original page token after completion and gateway restart. The owner received
 and the artifact link, a tenant reader received task records without history, and an unrelated
 principal received no tasks. [ADR-0031](../docs/adr/0031-reuse-the-surface-api-for-a2a-task-reads.md)
 records the existing Surface API contract.
+
+## Attention creation and approval proposals (#161)
+
+1. Record a creation at attention version 1 in the same transaction, before the attempt
+   moves to waiting_input. Verify tenant and task stream order and replay behavior.
+2. Codex currently keeps callback correlation and a hash of the native request. Its pinned
+   command callback can identify the command and working directory. Its file approval
+   callback's optional grant root is not the exact file path. Add a bounded typed effect
+   and a commitment to its source input, with no raw request persisted. Its own digest
+   is the attention action digest. Put it in an additive companion observation so older
+   control planes still accept the legacy attention envelope.
+3. Store the verified proposal once beside the attention record. Serve it to a pending
+   request's responders, with its scope, version, ETag and digest. Verify the matching,
+   authorized and unauthorized reads, and schema compatibility.
+
+The PostgreSQL-backed HTTPS tests confirmed creation order on both feeds, stream replay,
+responder-only reads, digest validation, and decisions before migration 00024. Codex tests
+covered command projection and refusal of a changed callback. ADR-0032 records the
+proposal format, storage, and compatibility behavior.

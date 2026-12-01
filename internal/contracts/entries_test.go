@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/dac-plane/dac-plane/adapterkit/wire"
 	"github.com/dac-plane/dac-plane/internal/identity"
 	"github.com/dac-plane/dac-plane/internal/lifecycle"
 	"github.com/dac-plane/dac-plane/internal/testsupport/schematest"
@@ -31,6 +32,7 @@ func TestClassifyEntryFollowsTheSpecification(t *testing.T) {
 		EntryEnvironmentObserved: EntryApply,
 		EntryOperationOutcome:    EntryApply,
 		EntryAttentionRequested:  EntryApply,
+		EntryToolEffect:          EntryApply,
 		EntryDecisionConsumed:    EntryApply,
 		EntryRuntimeStopped:      EntryApply,
 		"progress":               EntryProgress,
@@ -50,6 +52,41 @@ func TestClassifyEntryFollowsTheSpecification(t *testing.T) {
 	} {
 		if got := ClassifyEntry(kind); got != want {
 			t.Errorf("ClassifyEntry(%q) = %s, want %s", kind, got, want)
+		}
+	}
+}
+
+func TestContractConformanceActionProposal(t *testing.T) {
+	digest := string(identity.DigestOf([]byte("provider input")))
+	command := wire.ActionProposal{Action: "process.exec", Command: "printf '<ok>'", CWD: "/workspace", EvidenceDigest: digest}
+	write := wire.ActionProposal{Action: "fs.write", Path: "/workspace/result.txt", EvidenceDigest: digest}
+	proposal := schematest.GoContract[wire.ActionProposal](filepath.Join(schemaDir, "action-proposal.schema.json"))
+	effect := schematest.GoContract[ActionEffect](filepath.Join(schemaDir, "entry-tool-effect.schema.json"))
+	for _, value := range []wire.ActionProposal{command, write} {
+		for _, f := range []fixture{
+			{proposal, schematest.Marshal(t, value)},
+			{effect, schematest.Marshal(t, ActionEffect{NativeRef: "effect-1", Proposal: value})},
+		} {
+			if err := schematest.Accepts(t, schematest.Compile(t, f.contract.Schema), f.data); err != nil {
+				t.Fatal(err)
+			}
+			if err := f.contract.GoAccept(f.data); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	for _, invalid := range []wire.ActionProposal{
+		{Action: "process.exec", Command: command.Command, CWD: command.CWD, Path: write.Path, EvidenceDigest: digest},
+		{Action: "process.exec", Command: command.Command, EvidenceDigest: digest},
+		{Action: "fs.write", Path: "\x00", EvidenceDigest: digest},
+		{Action: "fs.write", Path: write.Path, EvidenceDigest: "sha256:short"},
+	} {
+		data := schematest.Marshal(t, invalid)
+		if err := proposal.GoAccept(data); err == nil {
+			t.Errorf("Go accepted %s", data)
+		}
+		if err := schematest.Accepts(t, schematest.Compile(t, proposal.Schema), data); err == nil {
+			t.Errorf("schema accepted %s", data)
 		}
 	}
 }

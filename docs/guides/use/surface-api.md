@@ -28,7 +28,7 @@ Everything belongs to a tenant: `https://HOST:8443/v1/tenants/{tenant}/...`. Ide
 | Providers | List the runtime and environment providers you may name. |
 | Agents | Create an agent; list, read, revise, suspend, resume and retire agents; read an earlier revision of one. |
 | Tasks | Submit a task, to an agent or to providers you name; list the tasks you may read; read one with its attempt, open attention and revisions; read one attempt or revision; request cancellation. |
-| Attention | List open attention requests; read one; read the text of a question; inspect an owner-only connector proposal; decide it. |
+| Attention | List open attention requests; read one; read question text; inspect a runtime action or connector proposal; decide it. |
 | Results | Read an artifact of a revision and download its content; review a revision: accept, request changes or reject. |
 | Budgets | Complete a submission or rework that is waiting on a spend challenge. |
 | Events | Read or stream a task's events, or the whole tenant's. |
@@ -73,8 +73,10 @@ revising and retiring agents and what the runtime receives.
 
 ## Events
 
-Every change to the record is an event: a submission, a dispatch, an attention request decided, an artifact
-committed, a review. Each names the record, the event, and the state before and after.
+Each event names the record, what changed, and the state before and after. When an attention request is created,
+both feeds emit `record_kind: attention_request`, `event: create`, `record_version: 1` and
+`to_state: pending` before the attempt's `waiting_input` event. Use the event's `record_id` to read the new
+request and update an inbox.
 
 Read them as pages of JSON, up to `limit` (default 100, at most 500) at a time, and pass the last page's
 `next_cursor` as `after` to continue:
@@ -157,6 +159,23 @@ prompt with options is not one of its labels (`422`). A question that has stored
 request without stored text, such as one raised by an adapter that does not send it, is answered by digest alone, and
 text sent for it is refused. While a deployment has not run the schema migration that adds question text, an answer
 with text is refused with `503 not-migrated`.
+
+## Action approvals
+
+For a pending runtime action approval, read `GET /attention/{attention}/action-proposal` before showing the
+decision controls. A `process.exec` proposal carries the exact command and its working directory.
+An `fs.write` proposal carries the exact target path when the provider supplies it. Render the returned
+command as text. It can include literal arguments from the provider. Separate environment values, file
+contents and raw callbacks stay private.
+
+The response gives the proposal, its `action_digest`, the attention version, and its scope when set.
+Use the `ETag` as `If-Match` when posting the decision. An approval once is bound to that action.
+Where policy allows standing approval, its authority follows the scope shown on the request.
+
+Only a named responder can read the proposal. Other callers and requests that are closed, expired, or
+have no stored proposal receive `404`. Codex supplies proposals for ordinary command approvals.
+Codex file approvals remain digest-only because their callback supplies no exact target path.
+Connector proposals use their separate `/attention/{attention}/connector-call` route.
 
 ## Connections and grants
 

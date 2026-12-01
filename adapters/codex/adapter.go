@@ -1091,10 +1091,9 @@ func (a *Adapter) processNativeRequest(m appserver.Message) {
 		return
 	}
 	var p struct {
-		ThreadID string  `json:"threadId"`
-		TurnID   string  `json:"turnId"`
-		ItemID   string  `json:"itemId"`
-		Command  *string `json:"command"`
+		ThreadID string `json:"threadId"`
+		TurnID   string `json:"turnId"`
+		ItemID   string `json:"itemId"`
 	}
 	if json.Unmarshal(m.Params, &p) != nil || p.ThreadID == "" || p.ItemID == "" || len(m.ID) == 0 {
 		return
@@ -1119,11 +1118,49 @@ func (a *Adapter) processNativeRequest(m appserver.Message) {
 	if err != nil {
 		return
 	}
-	request := journal.NativeRequest{NativeRef: p.ItemID, Operation: op.ID, Method: m.Method, Session: a.session, RequestID: m.ID}
-	if a.config.Journal.PutNativeRequest(request) != nil {
+	request := journal.NativeRequest{NativeRef: p.ItemID, Operation: op.ID, Method: m.Method, Session: a.session, RequestID: m.ID, EvidenceDigest: digest}
+	if err := a.config.Journal.PutNativeRequest(request); err != nil {
+		if errors.Is(err, journal.ErrPayloadMismatch) {
+			_ = a.config.Native.Reply(m.ID, map[string]string{"decision": "decline"})
+		}
 		return
 	}
-	_, _ = a.config.Journal.AppendEvent(op.ID, "attention:"+p.ItemID, "attention.requested", map[string]any{"native_ref": p.ItemID, "kind": "action_approval", "action": action, "action_digest": digest, "scope": map[string]string{"class": "global"}, "expires_at": a.config.Now().Add(15 * time.Minute)})
+	attention := map[string]any{
+		"native_ref": p.ItemID, "kind": "action_approval", "action": action, "action_digest": digest,
+		"scope": map[string]string{"class": "global"}, "expires_at": a.config.Now().Add(15 * time.Minute),
+	}
+	observations := []journal.Observation{{Native: "attention:" + p.ItemID, Kind: "attention.requested", Payload: attention}}
+	if action == "process.exec" {
+		if proposal, ok := commandProposal(m.Params, digest); ok {
+			attention["action_digest"] = proposal.Digest()
+			observations = append(observations, journal.Observation{
+				Native: "effect:" + p.ItemID, Kind: "tool.effect",
+				Payload: map[string]any{"native_ref": p.ItemID, "proposal": proposal},
+			})
+		}
+	}
+	_, _ = a.config.Journal.AppendEvents(op.ID, observations...)
+}
+
+// commandProposal selects ordinary command callbacks whose exact command and
+// cwd the pinned native API supplies. A file grant root is not a target path.
+func commandProposal(raw json.RawMessage, digest string) (wire.ActionProposal, bool) {
+	var p struct {
+		Command       string            `json:"command"`
+		CWD           string            `json:"cwd"`
+		Kind          string            `json:"kind"`
+		Approval      *string           `json:"approvalId"`
+		Network       *json.RawMessage  `json:"networkApprovalContext"`
+		Additional    *json.RawMessage  `json:"additionalPermissions"`
+		ExecPolicy    *json.RawMessage  `json:"proposedExecpolicyAmendment"`
+		NetworkPolicy []json.RawMessage `json:"proposedNetworkPolicyAmendments"`
+	}
+	if json.Unmarshal(raw, &p) != nil || (p.Kind != "" && p.Kind != "command") ||
+		p.Approval != nil || p.Network != nil || p.Additional != nil || p.ExecPolicy != nil || len(p.NetworkPolicy) != 0 {
+		return wire.ActionProposal{}, false
+	}
+	proposal := wire.ActionProposal{Action: "process.exec", Command: p.Command, CWD: p.CWD, EvidenceDigest: digest}
+	return proposal, proposal.Validate() == nil
 }
 
 func (a *Adapter) bindObservedTurn(op journal.Operation, turn string) (journal.Operation, error) {

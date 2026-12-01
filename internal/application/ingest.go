@@ -255,6 +255,8 @@ func (a entryApplier) apply(ctx context.Context, entry contracts.Entry) (entryOu
 		outcome, err = applyDecoded(ctx, a, entry, a.operationOutcome)
 	case contracts.EntryAttentionRequested:
 		outcome, err = applyDecoded(ctx, a, entry, a.attentionRequested)
+	case contracts.EntryToolEffect:
+		outcome, err = applyDecoded(ctx, a, entry, a.toolEffect)
 	case contracts.EntryDecisionConsumed:
 		outcome, err = applyDecoded(ctx, a, entry, a.decisionConsumed)
 	case contracts.EntryRuntimeStopped:
@@ -663,19 +665,16 @@ func (a entryApplier) attentionRequested(ctx context.Context, entry contracts.En
 	if err != nil {
 		return a.refuse(ctx, entry, lifecycle.RejectInvalidTransition)
 	}
-	// The wait is taken first: an Attempt that cannot await refuses the
-	// whole observation, so nothing is written for a request that could
-	// never block its work.
-	if _, applied, refusal, err := a.step.Attempt(ctx, a.event.Attempt, lifecycle.AttemptAwaitInput, ""); err != nil {
-		return 0, err
-	} else if !applied && refusal != nil {
-		return entryRefused, a.record(ctx, refusal)
-	} else if applied {
-		if _, err := a.step.Task(ctx, attempt.Task, lifecycle.TaskAwaitInput); err != nil {
-			return 0, err
+	// The attempt is locked by ingestion. Check the wait before publishing
+	// the creation so a refused observation cannot leave an orphan request.
+	if _, _, err := attempt.Apply(lifecycle.AttemptAwaitInput, attempt.Version, "", a.step.At); err != nil {
+		var refusal *lifecycle.TransitionError
+		if errors.As(err, &refusal) {
+			return entryRefused, a.record(ctx, refusal)
 		}
+		return 0, err
 	}
-	if _, _, err := store.InsertAttention(ctx, a.uow, request); err != nil {
+	if _, _, err := store.InsertAttention(ctx, a.uow, request, a.step.Actor); err != nil {
 		if errors.Is(err, store.ErrPayloadMismatch) {
 			return a.refuse(ctx, entry, lifecycle.RejectWrongRecord)
 		}
@@ -702,6 +701,14 @@ func (a entryApplier) attentionRequested(ctx context.Context, entry contracts.En
 		if err := store.InsertAttentionQuestion(ctx, a.uow, a.event.Tenant, request.ID, *payload.Question, a.step.At); err != nil && !errors.Is(err, store.ErrSchemaUnavailable) {
 			return 0, err
 		}
+	}
+	if _, _, refusal, err := a.step.Attempt(ctx, attempt.ID, lifecycle.AttemptAwaitInput, ""); err != nil {
+		return 0, err
+	} else if refusal != nil {
+		return 0, refusal
+	}
+	if _, err := a.step.Task(ctx, attempt.Task, lifecycle.TaskAwaitInput); err != nil {
+		return 0, err
 	}
 	return entryApplied, nil
 }

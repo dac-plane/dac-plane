@@ -1,0 +1,29 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ActionProposal",
+  "description": "Bounded exact effect and a digest of the underlying provider evidence. The canonical proposal JSON is hashed by the attention request.",
+  "type": "object",
+  "required": ["action", "evidence_digest"],
+  "additionalProperties": false,
+  "properties": {
+    "action": {"enum": ["process.exec", "fs.write"]},
+    "command": {"type": "string", "minLength": 1, "maxLength": 8192},
+    "cwd": {"type": "string", "minLength": 1, "maxLength": 4096},
+    "path": {"type": "string", "minLength": 1, "maxLength": 4096},
+    "evidence_digest": {"$ref": "../identity/common.schema.json#/$defs/digest"}
+  },
+  "allOf": [
+    {
+      "if": {"properties": {"action": {"const": "process.exec"}}},
+      "then": {"required": ["command", "cwd"], "not": {"required": ["path"]}},
+      "else": {"required": ["path"], "not": {"anyOf": [{"required": ["command"]}, {"required": ["cwd"]}]}}
+    },
+    {
+      "properties": {
+        "command": {"not": {"pattern": "\u0000"}},
+        "cwd": {"not": {"pattern": "\u0000"}},
+        "path": {"not": {"pattern": "\u0000"}}
+      }
+    }
+  ]
+}
