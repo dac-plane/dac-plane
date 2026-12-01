@@ -14,12 +14,14 @@ import (
 )
 
 type attentionRecord struct {
-	ID           string `json:"attention_id"`
-	Task         string `json:"task_id"`
-	Kind         string `json:"kind"`
-	State        string `json:"state"`
-	ActionDigest string `json:"action_digest"`
-	Version      uint64 `json:"version"`
+	ID           string        `json:"attention_id"`
+	Task         string        `json:"task_id"`
+	Kind         string        `json:"kind"`
+	State        string        `json:"state"`
+	ActionDigest string        `json:"action_digest"`
+	Scope        approvalScope `json:"scope"`
+	Version      uint64        `json:"version"`
+	Decision     string        `json:"decision_id"`
 }
 
 type connectorProposal struct {
@@ -31,7 +33,7 @@ type connectorProposal struct {
 	InputDigest      string          `json:"input_digest"`
 }
 
-func (h *handler) proposal(ctx context.Context, e endpoint, a attentionRecord) (connectorProposal, bool) {
+func (h *handler) connectorProposal(ctx context.Context, e endpoint, a attentionRecord) (connectorProposal, bool) {
 	var p connectorProposal
 	status := h.readSurface(ctx, e, "/attention/"+a.ID+"/connector-call", &p)
 	return p, status == http.StatusOK && p.Attention == a.ID && p.AttentionVersion == a.Version &&
@@ -63,14 +65,26 @@ func (h *handler) interactiveTask(ctx context.Context, e endpoint, v taskView) a
 			data["attentionVersion"] = question.Version
 			result.Status["message"] = actionMessage(v.Task.ID, result.ContextID, a.ID, "Answer the agent's question.", data)
 		case "action_approval":
+			if a.State != "pending" {
+				continue
+			}
 			data["action"] = "approval"
 			data["choices"] = []string{"deny"}
 			text := "Review this approval in the Surface API before deciding."
-			if proposal, ok := h.proposal(ctx, e, a); ok {
-				data["proposal"] = map[string]any{"connectionId": proposal.Connection, "tool": proposal.Tool, "input": proposal.Input}
-				data["inputDigest"] = proposal.InputDigest
+			switch proposal, status := h.actionProposal(ctx, e, a); status {
+			case http.StatusOK:
+				data["proposal"] = proposal.Proposal
+				data["scope"] = proposal.Scope
+				data["actionDigest"] = proposal.ActionDigest
 				data["choices"] = []string{"approve_once", "deny"}
-				text = "Review the proposed connector action."
+				text = "Review the proposed runtime action."
+			case http.StatusNotFound:
+				if connector, ok := h.connectorProposal(ctx, e, a); ok {
+					data["proposal"] = map[string]any{"connectionId": connector.Connection, "tool": connector.Tool, "input": connector.Input}
+					data["inputDigest"] = connector.InputDigest
+					data["choices"] = []string{"approve_once", "deny"}
+					text = "Review the proposed connector action."
+				}
 			}
 			result.Status["message"] = actionMessage(v.Task.ID, result.ContextID, a.ID, text, data)
 		default:
@@ -106,12 +120,12 @@ func (h *handler) continueTask(w http.ResponseWriter, r *http.Request, e endpoin
 		return h.answerInText(w, r, e, rpcID, v, message.ID, *part.Text)
 	}
 	var action struct {
+		approvalConfirmation
 		Action           string              `json:"action"`
 		AttentionID      string              `json:"attentionId"`
 		AttentionVersion uint64              `json:"attentionVersion"`
 		Answers          map[string][]string `json:"answers"`
 		Decision         string              `json:"decision"`
-		InputDigest      string              `json:"inputDigest"`
 		RevisionID       string              `json:"revisionId"`
 		TaskVersion      uint64              `json:"taskVersion"`
 	}
@@ -143,10 +157,8 @@ func (h *handler) continueTask(w http.ResponseWriter, r *http.Request, e endpoin
 				break
 			}
 			payload = map[string]any{"kind": "answer", "answer": action.Answers, "answer_digest": digest}
-		case action.Action == "approval" && attention.Kind == "action_approval" && action.Decision == "deny":
-			payload = map[string]any{"kind": action.Decision}
-		case action.Action == "approval" && attention.Kind == "action_approval" && action.Decision == "approve_once":
-			if proposal, ok := h.proposal(r.Context(), e, attention); ok && action.InputDigest == proposal.InputDigest {
+		case action.Action == "approval" && attention.Kind == "action_approval":
+			if h.matchesApproval(r.Context(), e, attention, action.AttentionVersion, action.Decision, action.approvalConfirmation) {
 				payload = map[string]any{"kind": action.Decision}
 			}
 		}

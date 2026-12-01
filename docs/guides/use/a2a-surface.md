@@ -96,7 +96,19 @@ same task and context IDs and a new stable message ID:
 |---|---|
 | `answer` | `attentionId`, `attentionVersion`, `answers` mapping each prompt ID to a one-element text array |
 | `review` | `revisionId`, `taskVersion`, `decision` set to `accept` or `reject` |
-| `approval` | `attentionId`, `attentionVersion`, `decision` set to `deny` or `approve_once`. For `approve_once`, echo the `inputDigest` of the connector proposal shown in the status message. Other action approvals use the Surface API. |
+| `approval` | `attentionId`, `attentionVersion`, `decision` set to `deny` or `approve_once`, and the confirmation fields below |
+
+For a runtime proposal, `proposal` shows the exact command and working directory or the exact file
+path. Show those fields and `scope` to the responder. Echo the proposal's `actionDigest` and
+`scope` object (its `class` and any `target`) on either decision. Read the task again if the
+version or confirmation is rejected. The responder sees the proposal. A tenant reader may see the
+task waiting for input without the proposal.
+If the reply's response is lost, resend it with the same message ID and confirmation fields.
+
+For a connector proposal, echo `inputDigest` when choosing `approve_once`. When the runtime
+provides no scoped exact action, A2A offers only `deny`, without confirmation fields. This includes
+Codex file approvals that supply a grant root without the exact file path. Other decisions for those
+requests use the [Surface API](surface-api.md).
 
 A task with exactly one open question of one prompt also accepts the answer as a single text part with
 its `taskId`, so a plain A2A client can continue it
@@ -108,6 +120,12 @@ Artifact parts point to authenticated HTTPS downloads on the A2A surface. Use th
 that download. The Surface API serves the bytes through its configured artifact store.
 
 ## Run protocol qualification
+
+The HTTPS integration suite runs the approval replies against the public Surface API, disposable
+PostgreSQL and deterministic providers. Run it with Docker and Go using
+`just test-integration-race ./internal/httpapi/ -run TestA2ARuntimeApprovalAndDenial`. It checks
+approval and denial through task completion, refusal of a mismatched digest, scope or version,
+and proposal visibility for a tenant reader.
 
 Run `just qualify-a2a-task-reads` with Docker, Go, and
 [uv](https://docs.astral.sh/uv/getting-started/installation/) to verify pagination, filtered totals,
