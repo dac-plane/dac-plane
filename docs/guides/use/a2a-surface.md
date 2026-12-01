@@ -109,6 +109,13 @@ that download. The Surface API serves the bytes through its configured artifact 
 
 ## Run protocol qualification
 
+Run `just qualify-a2a-task-reads` with Docker, Go, and
+[uv](https://docs.astral.sh/uv/getting-started/installation/) to verify pagination, filtered totals,
+artifact inclusion, and history with the official A2A Python SDK. The recipe uses the tenant-scoped
+card and a disposable PostgreSQL fixture. The
+[task read decision](https://github.com/dac-plane/dac-plane/blob/main/docs/adr/0031-reuse-the-surface-api-for-a2a-task-reads.md)
+records the Surface API fields the gateway uses.
+
 From a dac-plane source checkout, run `just qualify-a2a-tck` with Docker, Go, Git, and
 [uv](https://docs.astral.sh/uv/getting-started/installation/) installed. The recipe fetches the pinned
 [official A2A TCK](https://github.com/a2aproject/a2a-tck), installs its locked Python dependencies,

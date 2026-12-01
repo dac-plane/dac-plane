@@ -96,11 +96,20 @@ client then reads the record again rather than assuming it missed nothing.
 reader. Narrow it with `state` and `agent`, and page it with `limit` (1 to 200, 50 by default) and `cursor`. A page
 carries `next_cursor` while another follows; send it back as `cursor`, and stop when it is absent.
 
+Repeat `state` to match any of several states. Use `context` for one conversation and
+`updated_after` for tasks last updated at or after an RFC 3339 timestamp. With `include_total=true`,
+`total` counts visible matches before cursor pagination. With `include_contexts=true`, `contexts`
+maps task IDs to their conversation roots when those differ from the task IDs.
+
 Pages are keyed by creation time, which never changes. A task submitted while you page is not skipped or repeated: it
 sorts before the first page, so you meet it by listing again, and a task whose state changes does not move. Each entry
 is the task record, without its attempt or revisions; read `GET /tasks/{task}` for those. To learn what changed,
 read the [event stream](#events) from a cursor rather than listing again
 ([ADR-0028](https://github.com/dac-plane/dac-plane/blob/main/docs/adr/0028-list-tasks-by-creation-and-providers-by-role.md)).
+
+On `GET /tasks/{task}`, set `history_limit` to 1–10 to request the most recent interactions in
+chronological order. The task owner receives the history. A tenant reader can read the task
+record and its status.
 
 ## Providers
 

@@ -183,6 +183,11 @@ test-github-adapter:
     cd {{ github_adapter_dir }} && go test -race ./...
     cd {{ github_adapter_dir }} && go test -tags=githubqualification -run '^$' ./...
 
+[doc('Qualify A2A task lists and history with the official Python client (needs Docker and uv)')]
+[group('test')]
+qualify-a2a-task-reads:
+    DAC_A2A_READS_SDK=1 {{ sdkroot }}go test -v -race -count=1 -timeout=5m -tags=integration -run '^TestA2ASendsAndAnswersASimulatorQuestion$' ./internal/httpapi
+
 [doc('Run the official A2A JSON-RPC TCK against a disposable Surface API (needs Docker and uv)')]
 [group('test')]
 qualify-a2a-tck:
