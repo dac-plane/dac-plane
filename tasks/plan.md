@@ -102,8 +102,19 @@ the billing account and text answers. Result review by an orchestrator stays ope
    that revisions, audit and events omit it. **Done:** a bounded `billing_account` is set at creation and
    read by the creator only; the integration test confirms other principals, revisions and events omit
    it, and that a downgrade refuses while accounts exist.
-4. Add suspend, resume and the account to the Rust provisioning client, then implement the
-   orchestrator's `AgentProvisioner` and registry against it in the orchestrator's repository.
+4. Add suspend, resume and the account to the Rust provisioning client. **Done locally.** The HTTPS
+   acceptance tests verified an immutable, creator-visible account, refusals for another principal and a
+   stale ETag, idempotent state transitions, and the same card after resume.
+5. Implement the orchestrator's `AgentProvisioner` and private A2A route. **Done locally.** The
+   deployment assigns owners to dac-plane explicitly when it runs both provisioners. Existing threads
+   retain their backend and dac-plane tenant if the assignments change. The orchestrator configuration
+   reference documents the readiness probe, scoped service credential and billing-account mapping.
+
+Local acceptance exercised both provisioners in one running orchestrator. One authenticated user
+received a private dac-plane agent and an A2A task through the HTTPS gateway. Another received a
+platform agent and sent work to a platform test endpoint. The fixture checked that only the
+dac-plane user had a record there and that the record carried that user's billing account.
+Publishing the native implementation upstream is pending.
 
 ## First checkpoint evidence
 

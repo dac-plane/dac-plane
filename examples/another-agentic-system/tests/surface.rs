@@ -6,7 +6,7 @@ use orch_provisioner_dac_plane::{
     A2aDiscovery, AgentClient, AgentState, DiscoveryError, Error, Profile,
 };
 use reqwest::{Certificate, StatusCode, Url};
-use secrecy::SecretString;
+use secrecy::{ExposeSecret, SecretString};
 use uuid::Uuid;
 
 #[test]
@@ -49,14 +49,17 @@ async fn provision_agent_record() -> Result<(), Box<dyn std::error::Error>> {
         environment_provider_id: env::var("DAC_187_ENVIRONMENT")?.parse()?,
     };
 
-    let created = session.create(&create_key, &profile).await?;
+    let account = SecretString::from("billing/fixture-owner");
+    let created = session
+        .create_with_billing_account(&create_key, &profile, &account)
+        .await?;
     let agent = created.revision.agent_id;
     assert_eq!(created.revision.tenant_id, tenant);
     assert_eq!(created.revision.revision, 1);
     assert_eq!(created.state, AgentState::Active);
     assert_eq!(
         session
-            .create(&create_key, &profile)
+            .create_with_billing_account(&create_key, &profile, &account)
             .await?
             .revision
             .agent_id,
@@ -65,6 +68,30 @@ async fn provision_agent_record() -> Result<(), Box<dyn std::error::Error>> {
     let current = session.read(agent).await?;
     assert_eq!(current.etag, created.etag);
     assert_eq!(current.card_url, created.card_url);
+    assert!(
+        current
+            .billing_account
+            .as_ref()
+            .is_some_and(|stored| stored.expose_secret() == account.expose_secret())
+    );
+    assert!(
+        client
+            .session(&other_token)
+            .read(agent)
+            .await?
+            .billing_account
+            .is_none()
+    );
+    assert!(matches!(
+        session
+            .create_with_billing_account(
+                &create_key,
+                &profile,
+                &SecretString::from("billing/other-owner")
+            )
+            .await,
+        Err(Error::Status(StatusCode::UNPROCESSABLE_ENTITY))
+    ));
     let discovery = if let Ok(card_origin) = env::var("DAC_187_A2A_ORIGIN") {
         let expected = Url::parse(&format!(
             "{}/a2a/v1/tenants/{tenant}/agents/{agent}/.well-known/agent-card.json",
@@ -105,7 +132,9 @@ async fn provision_agent_record() -> Result<(), Box<dyn std::error::Error>> {
 
     profile.instructions = "Use a numbered list.".into();
     assert!(matches!(
-        session.create(&create_key, &profile).await,
+        session
+            .create_with_billing_account(&create_key, &profile, &account)
+            .await,
         Err(Error::Status(StatusCode::UNPROCESSABLE_ENTITY))
     ));
     let revised = session
@@ -150,8 +179,48 @@ async fn provision_agent_record() -> Result<(), Box<dyn std::error::Error>> {
         Err(Error::Status(StatusCode::NOT_FOUND))
     ));
 
+    let suspend_key = format!("{create_key}-suspend");
+    assert!(matches!(
+        client
+            .session(&other_token)
+            .suspend(agent, &revised.etag, &suspend_key)
+            .await,
+        Err(Error::Status(StatusCode::FORBIDDEN))
+    ));
+    let suspended = session.suspend(agent, &revised.etag, &suspend_key).await?;
+    assert_eq!(suspended.state, AgentState::Suspended);
+    assert_eq!(suspended.card_url, created.card_url);
+    assert_eq!(suspended.revision.revision, revised.revision.revision);
+    assert_eq!(
+        session
+            .suspend(agent, &revised.etag, &suspend_key)
+            .await?
+            .etag,
+        suspended.etag
+    );
+    assert!(matches!(
+        session
+            .resume(agent, &revised.etag, &format!("{create_key}-stale-resume"))
+            .await,
+        Err(Error::Status(StatusCode::PRECONDITION_FAILED))
+    ));
+    let resume_key = format!("{create_key}-resume");
+    let resumed = session.resume(agent, &suspended.etag, &resume_key).await?;
+    assert_eq!(resumed.state, AgentState::Active);
+    assert_eq!(resumed.revision.agent_id, agent);
+    assert_eq!(resumed.card_url, created.card_url);
+    assert_eq!(
+        session
+            .resume(agent, &suspended.etag, &resume_key)
+            .await?
+            .etag,
+        resumed.etag
+    );
+    if let Some(probe) = &discovery {
+        probe.verify(tenant, agent, &resumed, &token).await?;
+    }
     let retired = session
-        .retire(agent, &revised.etag, &format!("{create_key}-retire"))
+        .retire(agent, &resumed.etag, &format!("{create_key}-retire"))
         .await?;
     assert_eq!(retired.state, AgentState::Retired);
     assert!(retired.card_url.is_none());
@@ -169,10 +238,21 @@ async fn provision_agent_record() -> Result<(), Box<dyn std::error::Error>> {
     assert_eq!(session.read(agent).await?.state, AgentState::Retired);
     assert_eq!(
         session
-            .retire(agent, &revised.etag, &format!("{create_key}-retire"))
+            .retire(agent, &resumed.etag, &format!("{create_key}-retire"))
             .await?
             .etag,
         retired.etag
     );
+    let plain = session
+        .create(&format!("{create_key}-unbilled"), &profile)
+        .await?;
+    assert!(plain.billing_account.is_none());
+    session
+        .retire(
+            plain.revision.agent_id,
+            &plain.etag,
+            &format!("{create_key}-unbilled-retire"),
+        )
+        .await?;
     Ok(())
 }
