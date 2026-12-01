@@ -237,6 +237,21 @@ func TestA2ASendsAndAnswersASimulatorQuestion(t *testing.T) {
 	if len(awaiting.OpenAttention) != 1 {
 		t.Fatalf("expected one attention request, got %d", len(awaiting.OpenAttention))
 	}
+	followUp := map[string]any{
+		"messageId": "a2a-second-task", "contextId": task.String(), "role": "ROLE_USER",
+		"parts": send["message"].(map[string]any)["parts"],
+	}
+	sendFollowUp := map[string]any{"message": followUp, "configuration": send["configuration"]}
+	if err := json.Unmarshal(rpc("SendMessage", sendFollowUp), &result); err != nil || result.Result.Task.ID.IsZero() ||
+		result.Result.Task.ID == task || result.Result.Task.Context != task {
+		t.Fatalf("context-only message did not create another task in the conversation: %+v (%v)", result, err)
+	}
+	child := result.Result.Task.ID
+	if err := json.Unmarshal(rpc("SendMessage", sendFollowUp), &result); err != nil || result.Result.Task.ID != child || result.Result.Task.Context != task {
+		t.Fatalf("follow-up replay lost its task or context: %+v (%v)", result, err)
+	}
+	sdkCursor := qualifyA2ATaskReads(t, s, server, endpoint, task, child, "", "")
+
 	a := awaiting.OpenAttention[0]
 	reply := map[string]any{
 		"message": map[string]any{"messageId": "a2a-test-answer", "taskId": task.String(), "contextId": task.String(), "role": "ROLE_USER",
@@ -312,6 +327,10 @@ func TestA2ASendsAndAnswersASimulatorQuestion(t *testing.T) {
 		t.Fatalf("download = %d %q", status, got)
 	}
 	review := reviewed.Result.Status.Message.Parts[1].Data
+	revisionID, _ := review["revisionId"].(string)
+	if revisionID == "" {
+		t.Fatal("review action did not identify the result revision")
+	}
 	review["decision"] = "accept"
 	message := reply["message"].(map[string]any)
 	message["messageId"], message["parts"] = "a2a-test-review", []map[string]any{{"data": review}}
@@ -370,21 +389,11 @@ func TestA2ASendsAndAnswersASimulatorQuestion(t *testing.T) {
 	}
 	artifactURL = server.URL + artifactPath
 
-	followUp := send["message"].(map[string]any)
-	followUp["messageId"], followUp["contextId"] = "a2a-second-task", task.String()
-	if err := json.Unmarshal(rpc("SendMessage", send), &result); err != nil || result.Result.Task.ID.IsZero() ||
-		result.Result.Task.ID == task || result.Result.Task.Context != task {
-		t.Fatalf("context-only message did not create another task in the conversation: %+v (%v)", result, err)
-	}
-	child := result.Result.Task.ID
-	if err := json.Unmarshal(rpc("SendMessage", send), &result); err != nil || result.Result.Task.ID != child || result.Result.Task.Context != task {
-		t.Fatalf("follow-up replay lost its task or context: %+v (%v)", result, err)
-	}
 	if got := rpc("GetTask", map[string]any{"id": child.String(), "historyLength": 1}); !bytes.Contains(got, []byte(`"contextId":"`+task.String()+`"`)) ||
 		!bytes.Contains(got, []byte(`"messageId":"a2a-second-task"`)) {
 		t.Fatalf("child task lost context or source message: %s", got)
 	}
-	event := map[string]any{"jsonrpc": "2.0", "id": 1, "method": "SendMessage", "params": send}
+	event := map[string]any{"jsonrpc": "2.0", "id": 1, "method": "SendMessage", "params": sendFollowUp}
 	checkRPCError := func(code string) {
 		t.Helper()
 		body, err := json.Marshal(event)
@@ -445,6 +454,7 @@ func TestA2ASendsAndAnswersASimulatorQuestion(t *testing.T) {
 	if future.TotalSize != 0 || len(future.Tasks) != 0 {
 		t.Fatalf("future task page = %+v", future)
 	}
+	qualifyA2ATaskReads(t, s, server, endpoint, task, child, revisionID, sdkCursor)
 }
 
 func TestA2AConnectorProposalApprovalAndDenial(t *testing.T) {

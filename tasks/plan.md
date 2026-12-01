@@ -196,3 +196,20 @@ their own RuntimeClass and network policy implementation. See the
 
 The pinned suite ran twice against the HTTPS fixture and disposable PostgreSQL with the same
 requirement outcomes. See the [qualification record](../docs/architecture/a2a-tck-194.md).
+
+## Independent A2A task reads (#190)
+
+1. Use the official Python SDK from a locked, opt-in qualification recipe. Discover the agent's
+   scoped HTTPS card with the fixture's bearer and use the SDK's typed A2A requests and responses.
+2. Reuse the PostgreSQL-backed lifecycle integration and give the conversation two tasks before
+   the question is answered. Verify the same page order, exact totals, and state filters before
+   and after the first task reaches completion. Check the artifact and history options, including
+   the raw history shape and the permissions of a tenant reader and a different owner.
+3. Record which Surface API fields supply those reads. Run the recipe and the ordinary integration
+   test, then prepare the PR.
+
+The official Python SDK passed both checkpoints over HTTPS with disposable PostgreSQL. It reused
+the original page token after completion and gateway restart. The owner received bounded history
+and the artifact link, a tenant reader received task records without history, and an unrelated
+principal received no tasks. [ADR-0031](../docs/adr/0031-reuse-the-surface-api-for-a2a-task-reads.md)
+records the existing Surface API contract.
