@@ -232,3 +232,22 @@ The PostgreSQL-backed HTTPS tests confirmed creation order on both feeds, stream
 responder-only reads, digest validation, and decisions before migration 00024. Codex tests
 covered command projection and refusal of a changed callback. ADR-0032 records the
 proposal format, storage, and compatibility behavior.
+
+## A2A runtime approval replies (#192)
+
+1. Reuse the responder-only action proposal read from ADR-0032. Project the
+   typed command or path, scope and digest into the A2A status data. Confirm
+   the digest, scope and version on both decisions before passing the version
+   to the public decision endpoint. Verify that connector approvals and
+   denials without an available proposal still work.
+2. Run both decisions through A2A JSON-RPC over HTTPS, the public Surface API,
+   PostgreSQL and the deterministic runtime. Check that stale or mismatched
+   replies leave the request pending, readers cannot obtain the proposal or
+   decide it, and the runtime consumes each valid decision and finishes.
+3. Record the reply contract in an ADR and the A2A guide. Run the focused race
+   suite and documentation checks before opening one PR.
+
+The HTTPS integration test passed both decisions through runtime consumption
+and task completion. Mismatched confirmations and a tenant reader's reply left
+the request pending. Connector approval and denial, question replies, the
+Surface API proposal read, and the user guide checks passed as well.

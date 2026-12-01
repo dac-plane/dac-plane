@@ -200,7 +200,7 @@ func TestConnectorApprovalRequiresTheVisibleProposal(t *testing.T) {
 	const api = "/v1/tenants/" + tenantID
 	const digest = "sha256:proposal-digest"
 	h := newTestSurface(t, func(w http.ResponseWriter, r *http.Request) {
-		attention := map[string]any{"attention_id": otherID, "task_id": taskID, "kind": "action_approval", "action_digest": digest, "version": 2}
+		attention := map[string]any{"attention_id": otherID, "task_id": taskID, "kind": "action_approval", "state": "pending", "action_digest": digest, "version": 2}
 		switch r.Method + " " + r.URL.Path {
 		case "GET " + api + "/agents/" + agentID:
 			upstreamAgent(w, "Reviewer", "active", 1)
