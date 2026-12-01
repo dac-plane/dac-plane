@@ -183,6 +183,23 @@ test-github-adapter:
     cd {{ github_adapter_dir }} && go test -race ./...
     cd {{ github_adapter_dir }} && go test -tags=githubqualification -run '^$' ./...
 
+[doc('Run the official A2A JSON-RPC TCK against a disposable Surface API (needs Docker and uv)')]
+[group('test')]
+qualify-a2a-tck:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    revision=5e6f37c2d38eb3d7684686243c34d365c83df49b
+    mkdir -p .work/a2a-tck
+    run=$(mktemp -d "$PWD/.work/a2a-tck/run.XXXXXXXX")
+    echo "A2A TCK evidence: $run"
+    printf '%s\n' "$revision" > "$run/tck-revision.txt"
+    git rev-parse HEAD > "$run/dac-plane-revision.txt"
+    git init --quiet "$run/tck"
+    git -C "$run/tck" fetch --quiet --depth=1 https://github.com/a2aproject/a2a-tck.git "$revision"
+    git -C "$run/tck" checkout --quiet --detach FETCH_HEAD
+    (cd "$run/tck" && uv sync --locked --python 3.15 --no-install-project) 2>&1 | tee "$run/setup.log"
+    DAC_A2A_TCK_DIR="$run/tck" {{ sdkroot }}go test -v -count=1 -timeout=20m -tags=integration -run '^TestA2ATCK$' ./internal/httpapi 2>&1 | tee "$run/tck.log"
+
 [doc('Qualify the GitHub connector using a dedicated consented fixture connection')]
 [group('test')]
 qualify-github-connector:

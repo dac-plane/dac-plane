@@ -106,3 +106,21 @@ questions with several prompts require the structured action.
 
 Artifact parts point to authenticated HTTPS downloads on the A2A surface. Use the Surface API bearer for
 that download. The Surface API serves the bytes through its configured artifact store.
+
+## Run protocol qualification
+
+From a dac-plane source checkout, run `just qualify-a2a-tck` with Docker, Go, Git, and
+[uv](https://docs.astral.sh/uv/getting-started/installation/) installed. The recipe fetches the pinned
+[official A2A TCK](https://github.com/a2aproject/a2a-tck), installs its locked Python dependencies,
+and starts a disposable PostgreSQL database, Surface API, and simulated providers. The runner uses
+Python 3.15. Dependency setup can require a C++ toolchain to build gRPC.
+
+The fixture exposes one agent on loopback HTTPS. It aliases root discovery to the agent card, supplies
+the fixture principal's bearer when the TCK sends none, and accepts the trailing slash the TCK client
+appends to the RPC URL. The production gateway serves the card and handles the JSON-RPC requests.
+
+Each run prints its evidence directory under `.work/a2a-tck/`. Open `tck/reports/compatibility.html`
+for the requirement breakdown, or use `compatibility.json` and `junitreport.xml` from the same
+directory for automation. The recipe preserves those reports when the TCK exits with failures.
+See the [qualification findings](https://github.com/dac-plane/dac-plane/blob/main/docs/architecture/a2a-tck-194.md)
+for the first run's results and the gaps that affect their interpretation.
