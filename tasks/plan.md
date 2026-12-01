@@ -182,3 +182,17 @@ egress through the named proxy port, absent service-account token and TLS-key mo
 workload, and observed deletion of the pod and Service on stop. Production deployments qualify
 their own RuntimeClass and network policy implementation. See the
 [deployment guide](../docs/guides/deploy/kubernetes-environments.md).
+
+## Official A2A TCK (#194)
+
+1. Pin the unmodified upstream TCK and its dependency lock. Verify that its runner discovers the
+   root well-known card and follows the advertised JSON-RPC endpoint.
+2. Reuse the PostgreSQL, OIDC, Surface API and provider simulators from the integration tests.
+   Serve a loopback HTTPS discovery alias and inject a fixture principal's bearer for the single
+   agent. Keep the gateway's RPC responses and card fields intact. Verify the card, the auth
+   boundary and the routes, then run the upstream suite.
+3. Expose the run through `just qualify-a2a-tck`, retain the upstream reports even on failure,
+   and record failed and unverified MUST requirements. Verify the recipe and guide from this branch.
+
+The pinned suite ran twice against the HTTPS fixture and disposable PostgreSQL with the same
+requirement outcomes. See the [qualification record](../docs/architecture/a2a-tck-194.md).

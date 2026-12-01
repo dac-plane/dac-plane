@@ -18,6 +18,7 @@ Run the narrowest recipe that covers your change.
 | `just test-integration` | Tests against a pinned PostgreSQL 16 container, started with Docker |
 | `just test-contracts` | JSON Schema conformance and the contract coverage guards |
 | `just test-conformance` | The adapter protocol conformance suite |
+| `just qualify-a2a-tck` | The [official A2A JSON-RPC compatibility suite](guides/use/a2a-surface.md#run-protocol-qualification) |
 | `just test-codex-adapter`, `just test-e2b-adapter` | One provider adapter's tests |
 | `just test-stack` | A clean TLS Compose stack, driven through the full public API lifecycle |
 | `just ci-fast` | The broad local gate, with no deployment or integration suites |
