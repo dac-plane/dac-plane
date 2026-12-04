@@ -10,6 +10,20 @@
         {"kind": "connected", "body": {"kind": "connected", "server_time": "2026-10-24T12:00:00Z"}},
         {"kind": "cursor_too_old", "body": {"kind": "cursor_too_old"}}
       ]
+    },
+    {
+      "operation_id": "01a167fd-51d9-7c11-9f2e-5b4b3c2a1d01",
+      "effect": "turn_started",
+      "stream": [
+        {"kind": "connected", "body": {"kind": "connected", "server_time": "2026-10-24T12:00:00Z"}},
+        {"kind": "rows", "body": {"kind": "rows", "rows": {"entries": [{
+          "sequence": 1,
+          "updated_sequence": 1,
+          "kind": "attention.requested",
+          "payload_hash": "sha256:3146f5b2be467e29f0ad1c310b839d1c1a281c04c4927f818c03e02ab47f64b4",
+          "payload": {"native_ref":"fixture-question","kind":"question","expires_at":"2026-10-24T12:15:00Z","question":{"prompts":[{"id":"scope","text":"Which tests should run?"}]}}
+        }]}}}
+      ]
     }
   ]
 }

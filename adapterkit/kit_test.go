@@ -2,6 +2,7 @@ package adapterkit_test
 
 import (
 	"context"
+	"crypto/sha256"
 	"crypto/tls"
 	"encoding/base64"
 	"encoding/json"
@@ -60,10 +61,17 @@ func (h *echoHandler) Subscribe(_ context.Context, cursor wire.Cursor) (adapterk
 	if cursor.Stream == staleStream {
 		stream.script = append(stream.script, wire.StreamFrame{Kind: wire.StreamCursorTooOld})
 	}
+	if cursor.Stream == questionStream {
+		question := json.RawMessage(`{"native_ref":"fixture-1","kind":"question","question":{"prompts":[{"id":"scope","text":"Which tests should run?"}]}}`)
+		stream.script = append(stream.script, wire.StreamFrame{Kind: wire.StreamRows, Rows: &wire.Rows{Entries: []wire.Entry{{
+			Kind: "attention.requested", Sequence: 1, UpdatedSequence: 1, Payload: question, PayloadHash: fmt.Sprintf("sha256:%x", sha256.Sum256(question)),
+		}}}})
+	}
 	return stream, nil
 }
 
 const staleStream = "stale"
+const questionStream = "question"
 
 // scriptedStream serves its script, then waits for cancellation.
 type scriptedStream struct{ script []wire.StreamFrame }
@@ -99,8 +107,12 @@ func fixture() conformance.Fixture {
 }
 
 func TestKitAdapterPassesConformance(t *testing.T) {
+	f := fixture()
+	question := *f.Cursor
+	question.Stream = questionStream
+	f.QuestionCursor = &question
 	conformance.Run(t, conformance.Target{
-		Fixture: fixture(),
+		Fixture: f,
 		Start: func(ctx context.Context, endpoint conformance.Endpoint) (func(), error) {
 			stop := make(chan struct{})
 			done := make(chan struct{})
@@ -118,6 +130,7 @@ func TestKitAdapterPassesConformance(t *testing.T) {
 				_ = adapterkit.Run(ctx, adapterkit.Config{
 					URL: endpoint.URL, Token: testToken(), Provider: provider, Role: wire.RoleRuntime,
 					Handler: &echoHandler{}, TLS: &tls.Config{RootCAs: endpoint.RootCAs, MinVersion: tls.VersionTLS12},
+					Offered:     []string{wire.CapabilityAttentionQuestion},
 					BackoffBase: 50 * time.Millisecond, BackoffMax: 500 * time.Millisecond,
 				})
 			}()

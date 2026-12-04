@@ -182,6 +182,9 @@ const (
 	// to relay to a surface (ADR-0025). An adapter that did not select
 	// it is never sent one.
 	CapabilityArtifactDownload Capability = "artifact.download"
+	// CapabilityAttentionQuestion permits attention.requested entries to carry
+	// question text on a connection that selected it.
+	CapabilityAttentionQuestion Capability = "attention.question"
 )
 
 // Lifecycle establishes or ends a session. A hello advertises supported

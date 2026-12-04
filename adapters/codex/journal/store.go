@@ -45,6 +45,7 @@ type Operation struct {
 	// the thread started with, passed again when the thread is resumed.
 	DeveloperInstructions string         `json:",omitempty"`
 	Gateway               *GatewayAccess `json:",omitempty"`
+	QuestionText          bool           `json:",omitempty"`
 	CreatedAt             time.Time
 }
 

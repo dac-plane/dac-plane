@@ -152,7 +152,7 @@ func (a *Adapter) reconstruct() error {
 		if err := a.addEnvironment(ctx, op.Environment); err != nil {
 			return err
 		}
-		resume := map[string]any{"threadId": op.ThreadID, "model": a.config.Model, "modelProvider": a.config.Provider, "config": threadConfig()}
+		resume := map[string]any{"threadId": op.ThreadID, "model": a.config.Model, "modelProvider": a.config.Provider, "config": threadConfig(op.QuestionText)}
 		if op.Environment != "" {
 			resume["environments"] = a.threadEnvironments(op.Environment)
 		}
@@ -211,7 +211,7 @@ func (a *Adapter) reconstruct() error {
 func (a *Adapter) Send(ctx context.Context, request wire.Request) (wire.Reply, error) {
 	switch request.Method {
 	case "start_turn":
-		return a.start(ctx, request)
+		return a.start(ctx, request, adapterkit.CapabilitySelected(ctx, wire.CapabilityAttentionQuestion))
 	case "steer_turn":
 		return a.steer(ctx, request)
 	case "interrupt":
@@ -480,7 +480,7 @@ type agentInstructions struct {
 // Offered lists the optional protocol capabilities this adapter implements,
 // for its hello.
 func Offered() []string {
-	return []string{wire.CapabilityAgentInstructions, wire.CapabilityConnectorGateway}
+	return []string{wire.CapabilityAgentInstructions, wire.CapabilityConnectorGateway, wire.CapabilityAttentionQuestion}
 }
 
 type environmentReference struct {
@@ -488,7 +488,7 @@ type environmentReference struct {
 	ResourceRef string `json:"resource_ref"`
 }
 
-func (a *Adapter) start(ctx context.Context, r wire.Request) (wire.Reply, error) {
+func (a *Adapter) start(ctx context.Context, r wire.Request, questionText bool) (wire.Reply, error) {
 	var input runtimeStart
 	if err := decodeStrict(r.Arguments, &input); err != nil {
 		return rejected(r, wire.FailureInvalidArguments, "invalid start_turn arguments"), nil
@@ -532,7 +532,10 @@ func (a *Adapter) start(ctx context.Context, r wire.Request) (wire.Reply, error)
 	a.startMu.Lock()
 	a.setStarting(r.Operation, true)
 	defer a.setStarting(r.Operation, false)
-	op, created, err := a.config.Journal.Begin(journal.Operation{ID: r.Operation, Tenant: r.Tenant, Attempt: r.Attempt, ArgumentsHash: journal.Hash(r.Arguments), Baseline: baseline, Environment: environment, DeveloperInstructions: developerInstructions, Gateway: input.Gateway})
+	op, created, err := a.config.Journal.Begin(journal.Operation{
+		ID: r.Operation, Tenant: r.Tenant, Attempt: r.Attempt, ArgumentsHash: journal.Hash(r.Arguments),
+		Baseline: baseline, Environment: environment, DeveloperInstructions: developerInstructions, Gateway: input.Gateway, QuestionText: questionText,
+	})
 	a.startMu.Unlock()
 	if errors.Is(err, journal.ErrPayloadMismatch) {
 		return rejected(r, wire.FailureStalePrecondition, "operation payload changed"), nil
@@ -568,7 +571,7 @@ func (a *Adapter) start(ctx context.Context, r wire.Request) (wire.Reply, error)
 	if err = a.addEnvironment(ctx, environment); err != nil {
 		return wire.Reply{}, err
 	}
-	threadStart := map[string]any{"cwd": a.config.Workspace, "model": a.config.Model, "modelProvider": a.config.Provider, "approvalPolicy": "on-request", "sandbox": "workspace-write", "config": threadConfig()}
+	threadStart := map[string]any{"cwd": a.config.Workspace, "model": a.config.Model, "modelProvider": a.config.Provider, "approvalPolicy": "on-request", "sandbox": "workspace-write", "config": threadConfig(op.QuestionText)}
 	if environment != "" {
 		threadStart["environments"] = a.threadEnvironments(environment)
 	}

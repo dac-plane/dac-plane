@@ -44,6 +44,9 @@ type Fixture struct {
 	// followed by cursor_too_old, as its provider scripts it. The resubscribe
 	// scenario runs only against it.
 	StaleCursor *wire.Cursor `json:"stale_cursor,omitempty"`
+	// QuestionCursor, when set, replays an attention entry with question text
+	// on a connection that selects attention.question.
+	QuestionCursor *wire.Cursor `json:"question_cursor,omitempty"`
 }
 
 // Endpoint is where the adapter must connect.
@@ -121,6 +124,7 @@ func Check(ctx context.Context, target Target) []Result {
 		{"binary message ends the session", scenarioBinary},
 		{"frame of the other direction ends the session", scenarioWrongDirection},
 		{"unoffered version is refused", scenarioVersionMismatch},
+		{"question text follows capability selection on reconnect", scenarioQuestionCapability},
 	}
 	var results []Result
 	for i, scenario := range scenarios {
@@ -262,7 +266,7 @@ func (h *harness) accept(ctx context.Context, timeout time.Duration) (*link, wir
 }
 
 // open accepts the next connection and answers its hello with ready.
-func (h *harness) open(ctx context.Context, timeout time.Duration) error {
+func (h *harness) open(ctx context.Context, timeout time.Duration, selected ...string) error {
 	l, hello, err := h.accept(ctx, timeout)
 	if err != nil {
 		return err
@@ -275,7 +279,13 @@ func (h *harness) open(ctx context.Context, timeout time.Duration) error {
 		l.conn.CloseNow()
 		return fmt.Errorf("hello requires capabilities %v dac-plane does not define", hello.Required)
 	}
-	if err := l.write(ctx, wire.Frame{Kind: wire.KindLifecycle, Lifecycle: &wire.Lifecycle{Phase: wire.PhaseReady, Version: wire.ProtocolVersion}}); err != nil {
+	for _, capability := range selected {
+		if !slices.Contains(hello.Offered, capability) {
+			l.conn.CloseNow()
+			return fmt.Errorf("hello did not offer %s", capability)
+		}
+	}
+	if err := l.write(ctx, wire.Frame{Kind: wire.KindLifecycle, Lifecycle: &wire.Lifecycle{Phase: wire.PhaseReady, Version: wire.ProtocolVersion, Selected: selected}}); err != nil {
 		l.conn.CloseNow()
 		return err
 	}

@@ -49,6 +49,10 @@ const CapabilityConnectorGateway = "connector.gateway"
 // authorize_download to a connection that did not select it.
 const CapabilityArtifactDownload = "artifact.download"
 
+// CapabilityAttentionQuestion permits attention.requested entries to carry
+// question text on a connection that selected it.
+const CapabilityAttentionQuestion = "attention.question"
+
 // DefaultMaxFrameBytes bounds one frame unless a peer configures another limit.
 const DefaultMaxFrameBytes = 1 << 20
 

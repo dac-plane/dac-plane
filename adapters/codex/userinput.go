@@ -16,8 +16,8 @@ const userInputMethod = "item/tool/requestUserInput"
 // threadConfig turns on Codex's request_user_input tool for a thread. Without it
 // the tool answers "unavailable in Default mode" and the model can never ask the
 // person a question (observed on app-server 0.165.0, which ships the flag).
-func threadConfig() map[string]any {
-	return map[string]any{"features": map[string]any{"default_mode_request_user_input": true}}
+func threadConfig(questionText bool) map[string]any {
+	return map[string]any{"features": map[string]any{"default_mode_request_user_input": questionText}}
 }
 
 func isNativeAttention(method string) bool {
@@ -58,10 +58,13 @@ type userInputParams struct {
 
 // raiseQuestion turns a native user-input request into a question attention, or
 // declines it. A prompt marked secret is never carried (a secret answer must not
-// reach the product's records), a request that does not block is not a wait, and
-// a request outside the question bounds cannot be shown faithfully; each is
+// reach the product's records). An unsupported or out-of-bounds request is
 // answered with no answers so Codex does not wait on a person who was never asked.
 func (a *Adapter) raiseQuestion(op journal.Operation, m appserver.Message, itemID string) {
+	if !op.QuestionText {
+		a.declineUserInput(m, "question_capability_unavailable")
+		return
+	}
 	var p userInputParams
 	if json.Unmarshal(m.Params, &p) != nil {
 		a.declineUserInput(m, "invalid_user_input")
