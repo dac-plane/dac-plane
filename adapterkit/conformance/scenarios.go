@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/binary"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
@@ -201,6 +202,56 @@ func scenarioReconnect(ctx context.Context, h *harness, _ Fixture) error {
 	_ = h.current.conn.Close(websocket.StatusNormalClosure, "token expired")
 	h.current = nil
 	return h.open(ctx, reconnectTimeout)
+}
+
+func scenarioQuestionCapability(ctx context.Context, h *harness, f Fixture) error {
+	if f.QuestionCursor == nil {
+		return nil
+	}
+	cursor := *f.QuestionCursor
+	for _, selected := range [][]string{{wire.CapabilityAttentionQuestion}, nil, {wire.CapabilityAttentionQuestion}} {
+		_ = h.current.conn.Close(websocket.StatusNormalClosure, "test replacement connection")
+		if err := h.open(ctx, reconnectTimeout, selected...); err != nil {
+			return err
+		}
+		if err := h.current.write(ctx, wire.Frame{Kind: wire.KindSubscribe, Subscribe: &wire.Subscribe{Cursor: cursor}}); err != nil {
+			return err
+		}
+		deadline := time.Now().Add(stepTimeout)
+		connected, err := event(ctx, h, deadline)
+		if err != nil {
+			return err
+		}
+		if connected.Body.Kind != wire.StreamConnected || !boundsCursor(connected, cursor, f.Provider) {
+			return errors.New("question stream did not connect at the requested cursor")
+		}
+		observed, err := event(ctx, h, deadline)
+		if err != nil {
+			return err
+		}
+		if len(selected) == 0 {
+			if observed.Body.Kind != wire.StreamCursorTooOld {
+				return fmt.Errorf("legacy connection received %s, want cursor_too_old", observed.Body.Kind)
+			}
+			continue
+		}
+		if observed.Body.Kind != wire.StreamRows || !hasQuestion(observed.Body.Rows.Entries) {
+			return errors.New("capable connection did not receive the buffered question")
+		}
+	}
+	return nil
+}
+
+func hasQuestion(entries []wire.Entry) bool {
+	for _, entry := range entries {
+		var payload struct {
+			Question json.RawMessage `json:"question"`
+		}
+		if entry.Kind == "attention.requested" && json.Unmarshal(entry.Payload, &payload) == nil && len(payload.Question) > 0 {
+			return true
+		}
+	}
+	return false
 }
 
 func scenarioReconnectWithOpenStream(ctx context.Context, h *harness, f Fixture) error {

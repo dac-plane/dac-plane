@@ -2,6 +2,7 @@ package adapterkit
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -23,11 +24,12 @@ const maxFailureMessage = 1024
 
 // session is one negotiated connection.
 type session struct {
-	config  Config
-	conn    *websocket.Conn
-	expiry  time.Time
-	mu      sync.Mutex
-	streams map[streamKey]*openStream
+	config   Config
+	conn     *websocket.Conn
+	expiry   time.Time
+	selected []string
+	mu       sync.Mutex
+	streams  map[streamKey]*openStream
 }
 
 type streamKey struct{ operation, stream string }
@@ -134,6 +136,7 @@ func (s *session) negotiate(ctx context.Context) error {
 			return s.refuse(ctx, wire.FailureUnsupportedCapability, "required capability was not selected")
 		}
 	}
+	s.selected = ready.Selected
 	return nil
 }
 
@@ -149,7 +152,7 @@ func (s *session) refuse(ctx context.Context, code, message string) error {
 // serve handles frames until the connection ends. It signals renew once when
 // the token nears expiry.
 func (s *session) serve(ctx context.Context, renew chan<- struct{}) {
-	ctx, cancel := context.WithCancel(ctx)
+	ctx, cancel := context.WithCancel(context.WithValue(ctx, capabilitiesKey{}, s.selected))
 	defer cancel()
 	defer s.conn.CloseNow()
 	go s.keepAlive(ctx)
@@ -273,6 +276,12 @@ func (s *session) subscribe(ctx context.Context, handlers *sync.WaitGroup, curso
 			if err != nil {
 				return
 			}
+			blocked := !CapabilitySelected(sctx, wire.CapabilityAttentionQuestion) && carriesQuestionText(body.Rows)
+			if blocked {
+				// The journal may have been written on a different connection.
+				// Keep its cursor and payload identities intact so it can be replayed.
+				body = wire.StreamFrame{Kind: wire.StreamCursorTooOld}
+			}
 			event := wire.Event{
 				Tenant: cursor.Tenant, Attempt: cursor.Attempt, Provider: s.config.Provider, Operation: cursor.Operation,
 				Stream: cursor.Stream, Generation: cursor.Generation, Body: body,
@@ -287,8 +296,29 @@ func (s *session) subscribe(ctx context.Context, handlers *sync.WaitGroup, curso
 				s.config.Logger.Error("handler produced an invalid stream frame", "operation", cursor.Operation, "error", err)
 				return
 			}
+			if blocked {
+				return
+			}
 		}
 	})
+}
+
+func carriesQuestionText(rows *wire.Rows) bool {
+	if rows == nil {
+		return false
+	}
+	for _, entry := range rows.Entries {
+		if entry.Kind != "attention.requested" {
+			continue
+		}
+		var payload struct {
+			Question json.RawMessage `json:"question"`
+		}
+		if json.Unmarshal(entry.Payload, &payload) == nil && len(payload.Question) != 0 {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *session) unsubscribe(key streamKey) {

@@ -69,8 +69,13 @@ any other version. dac-plane fetches the URL itself, only from origins the opera
 the URL's host; it never stores or forwards it. A store that does not offer the capability is never sent the request,
 and its artifacts' content answers `503` to surfaces.
 
-A runtime adapter that can ask a person something in words raises an `attention.requested` entry of kind `question`
-with a `question` member: 1 to 8 prompts, each with an `id`, optional `header`, the `text` (at most 2048 characters),
+A runtime adapter that can ask a person something in words offers `wire.CapabilityAttentionQuestion`. Use
+`adapterkit.CapabilitySelected` with the handler's context to check that the connection selected it. If the capability
+is absent, decline the native request so the runtime can continue. Codex replies with empty answers in that case.
+The kit reports `cursor_too_old` if a replacement connection without the capability would replay a buffered question.
+
+When the capability is selected, raise an `attention.requested` entry of kind `question` with a `question` member.
+It contains 1 to 8 prompts, each with an `id`, optional `header`, the `text` (at most 2048 characters),
 and optional `options` (a `label` and a `description`; `other` allows a free-text answer as well). dac-plane serves the
 text to the task owner and steers the runtime with the answer: the `steer_turn` arguments of an `answer` decision carry
 `answer`, one string per prompt `id`, beside `answer_digest`. A request outside the bounds is rejected, so decline what

@@ -23,10 +23,20 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"slices"
 	"time"
 
 	"github.com/dac-plane/dac-plane/adapterkit/wire"
 )
+
+type capabilitiesKey struct{}
+
+// CapabilitySelected reports whether the connection that invoked the Handler
+// selected capability. Use the context passed to the Handler for that call.
+func CapabilitySelected(ctx context.Context, capability string) bool {
+	selected, _ := ctx.Value(capabilitiesKey{}).([]string)
+	return slices.Contains(selected, capability)
+}
 
 // Handler is the provider side of the protocol.
 type Handler interface {
