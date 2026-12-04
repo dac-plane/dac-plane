@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.7.0](https://github.com/dac-plane/dac-plane/compare/v0.6.0...v0.7.0) (2026-12-04)
+
+
+### Features
+
+* **a2a:** ([#198](https://github.com/dac-plane/dac-plane/issues/198)) extend the Rust provisioning client lifecycle ([1318ae0](https://github.com/dac-plane/dac-plane/commit/1318ae0a382b92da928a9caa4ab6e8e89c3ee75b))
+* **a2a:** confirm and decide runtime action approvals ([#202](https://github.com/dac-plane/dac-plane/issues/202)) ([5c26d53](https://github.com/dac-plane/dac-plane/commit/5c26d53176de77e8533cfcfcbdd7dab0c3d69c4f))
+* **a2a:** extend the Rust client with agent suspension and billing ([1318ae0](https://github.com/dac-plane/dac-plane/commit/1318ae0a382b92da928a9caa4ab6e8e89c3ee75b))
+* **a2a:** serve delegated work over the Surface API ([#193](https://github.com/dac-plane/dac-plane/issues/193)) ([297d7f7](https://github.com/dac-plane/dac-plane/commit/297d7f7f27fba1d63e94e2794cc8d47904c44a30))
+* **attention:** announce requests and serve approval proposals ([#201](https://github.com/dac-plane/dac-plane/issues/201)) ([fb9a9b0](https://github.com/dac-plane/dac-plane/commit/fb9a9b00aa5eb4126bc90c6f37ba688fe1343c5a))
+
+
+### Bug Fixes
+
+* **adapters:** ([#203](https://github.com/dac-plane/dac-plane/issues/203)) negotiate question text before sending it ([5c59954](https://github.com/dac-plane/dac-plane/commit/5c59954f2a02df0270c628f6832829f059c4bad5))
+* **upgrade:** hold failed environment observations until their schema migrates ([#196](https://github.com/dac-plane/dac-plane/issues/196)) ([b3be35d](https://github.com/dac-plane/dac-plane/commit/b3be35d7afd9f9d85dbb3687ce6740134887e008))
+
 ## [0.6.0](https://github.com/dac-plane/dac-plane/compare/v0.5.0...v0.6.0) (2026-11-19)
 
 
