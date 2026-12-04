@@ -2,11 +2,18 @@ package codexadapter
 
 import (
 	"context"
+	"crypto/tls"
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/coder/websocket"
+
+	"github.com/dac-plane/dac-plane/adapterkit"
 	"github.com/dac-plane/dac-plane/adapterkit/wire"
 	"github.com/dac-plane/dac-plane/adapters/codex/appserver"
 )
@@ -15,9 +22,85 @@ const userInputParamsJSON = `{"threadId":"thread-1","turnId":"turn-1","itemId":"
  {"id":"scope","header":"Scope","question":"Which tests should run?","isOther":true,"options":[{"label":"unit","description":"Fast"},{"label":"all","description":"Slow"}]},
  {"id":"why","header":"Why","question":"Why does it matter?"}]}`
 
-func (f *fixture) raiseUserInput(t *testing.T, params string, questionText bool) {
+func (f *fixture) negotiateUserInput(t *testing.T, selected ...string) func(wire.Request) wire.Reply {
 	t.Helper()
-	if _, err := f.adapter.start(context.Background(), startRequest(validStart), questionText); err != nil {
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	t.Cleanup(cancel)
+	connections := make(chan *websocket.Conn)
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{Subprotocols: []string{wire.Subprotocol}})
+		if err != nil {
+			return
+		}
+		select {
+		case connections <- conn:
+		case <-ctx.Done():
+			_ = conn.CloseNow()
+		}
+	}))
+	done := make(chan error, 1)
+	go func() {
+		done <- adapterkit.Run(ctx, adapterkit.Config{
+			URL: strings.Replace(server.URL, "https://", "wss://", 1),
+			Token: func(context.Context) (adapterkit.Token, error) {
+				return adapterkit.Token{Value: "fixture-token", Expiry: time.Now().Add(time.Hour)}, nil
+			},
+			Provider: f.adapter.config.ProviderID, Role: wire.RoleRuntime, Handler: f.adapter, Offered: Offered(),
+			TLS: &tls.Config{RootCAs: server.Client().Transport.(*http.Transport).TLSClientConfig.RootCAs, MinVersion: tls.VersionTLS12},
+		})
+	}()
+	t.Cleanup(func() { cancel(); <-done; server.Close() })
+	var conn *websocket.Conn
+	select {
+	case conn = <-connections:
+	case <-ctx.Done():
+		t.Fatal("the Codex adapter did not connect")
+	}
+	t.Cleanup(func() { _ = conn.CloseNow() })
+	read := func() wire.Frame {
+		t.Helper()
+		_, data, err := conn.Read(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		frame, err := wire.Decode(data)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return frame
+	}
+	write := func(frame wire.Frame) {
+		t.Helper()
+		data, err := wire.Encode(frame)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := conn.Write(ctx, websocket.MessageText, data); err != nil {
+			t.Fatal(err)
+		}
+	}
+	hello := read()
+	if hello.Kind != wire.KindLifecycle || hello.Lifecycle.Phase != wire.PhaseHello ||
+		!slices.Contains(hello.Lifecycle.Offered, wire.CapabilityAttentionQuestion) {
+		t.Fatalf("hello = %+v, want an offer of attention.question", hello.Lifecycle)
+	}
+	write(wire.Frame{Kind: wire.KindLifecycle, Lifecycle: &wire.Lifecycle{
+		Phase: wire.PhaseReady, Version: wire.ProtocolVersion, Selected: selected,
+	}})
+	return func(request wire.Request) wire.Reply {
+		t.Helper()
+		write(wire.Frame{Kind: wire.KindRequest, Request: &request})
+		frame := read()
+		if frame.Kind != wire.KindReply || frame.Reply.Operation != request.Operation || frame.Reply.Delivery != request.Delivery {
+			t.Fatalf("expected a reply to delivery %s, got %+v", request.Delivery, frame)
+		}
+		return *frame.Reply
+	}
+}
+
+func (f *fixture) raiseUserInput(t *testing.T, params string) {
+	t.Helper()
+	if _, err := f.adapter.start(context.Background(), startRequest(validStart), true); err != nil {
 		t.Fatal(err)
 	}
 	f.native.requests <- appserver.Message{ID: json.RawMessage(`23`), Method: "item/tool/requestUserInput", Params: json.RawMessage(params)}
@@ -61,7 +144,14 @@ func (f *fixture) lastReply(t *testing.T) string {
 
 func TestUserInputBecomesAQuestionAndIsAnswered(t *testing.T) {
 	f := setup(t)
-	f.raiseUserInput(t, userInputParamsJSON, true)
+	send := f.negotiateUserInput(t, wire.CapabilityAttentionQuestion)
+	if reply := send(startRequest(validStart)); reply.Outcome != wire.OutcomeOK {
+		t.Fatalf("start = %+v", reply)
+	}
+	if params := string(f.native.last("thread/start")); !strings.Contains(params, `"features":{"default_mode_request_user_input":true}`) {
+		t.Fatalf("thread/start params = %s, want request_user_input enabled", params)
+	}
+	f.native.requests <- appserver.Message{ID: json.RawMessage(`23`), Method: userInputMethod, Params: json.RawMessage(userInputParamsJSON)}
 	var raised []map[string]any
 	waitFor(t, func() bool { raised = f.attentionEntries(t); return len(raised) == 1 })
 	question := raised[0]
@@ -78,9 +168,8 @@ func TestUserInputBecomesAQuestionAndIsAnswered(t *testing.T) {
 	request := startRequest(decision)
 	request.Method = "steer_turn"
 	request.Delivery = "01a18301-0000-7000-8000-000000000012"
-	reply, err := f.adapter.Send(context.Background(), request)
-	if err != nil || reply.Outcome != wire.OutcomeOK {
-		t.Fatalf("steer = %+v, err = %v", reply, err)
+	if reply := send(request); reply.Outcome != wire.OutcomeOK {
+		t.Fatalf("steer = %+v", reply)
 	}
 	var got struct {
 		Answers map[string]struct {
@@ -105,7 +194,7 @@ func TestUserInputThatCannotBeShownIsDeclined(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := setup(t)
-			f.raiseUserInput(t, params, true)
+			f.raiseUserInput(t, params)
 			waitFor(t, func() bool { return f.lastReply(t) != "" })
 			if got := f.lastReply(t); got != `{"answers":{}}` {
 				t.Fatalf("native reply = %s, want no answers", got)
@@ -119,7 +208,7 @@ func TestUserInputThatCannotBeShownIsDeclined(t *testing.T) {
 
 func TestDecisionKindMustFitTheNativeRequest(t *testing.T) {
 	f := setup(t)
-	f.raiseUserInput(t, userInputParamsJSON, true)
+	f.raiseUserInput(t, userInputParamsJSON)
 	waitFor(t, func() bool { return len(f.attentionEntries(t)) == 1 })
 	for name, kind := range map[string]string{"approving a question": `"kind":"approve_once"`, "answer without text": `"kind":"answer","answer_digest":"sha256:` + strings.Repeat("0", 64) + `"`} {
 		decision := `{"decision_id":"01a18301-0000-7000-8000-000000000010","attention":"01a18301-0000-7000-8000-000000000011","attempt":"` + testAttempt + `","native_ref":"ask-1",` + kind + `,"expires_at":"` + time.Now().Add(time.Hour).UTC().Format(time.RFC3339) + `"}`
@@ -136,31 +225,11 @@ func TestDecisionKindMustFitTheNativeRequest(t *testing.T) {
 	}
 }
 
-// Codex answers request_user_input with "unavailable in Default mode" unless the
-// thread turns the feature on (observed live on 0.165.0).
-func TestThreadsEnableRequestUserInput(t *testing.T) {
-	f := setup(t)
-	if _, err := f.adapter.start(context.Background(), startRequest(validStart), true); err != nil {
-		t.Fatal(err)
-	}
-	f.native.mu.Lock()
-	defer f.native.mu.Unlock()
-	for _, call := range f.native.calls {
-		if call.method != "thread/start" {
-			continue
-		}
-		if !strings.Contains(string(call.params), `"features":{"default_mode_request_user_input":true}`) {
-			t.Fatalf("thread/start params = %s, want request_user_input enabled", call.params)
-		}
-		return
-	}
-	t.Fatal("no thread/start call")
-}
-
 func TestUserInputWithoutNegotiatedQuestionTextIsDeclined(t *testing.T) {
 	f := setup(t)
-	if _, err := f.adapter.Send(context.Background(), startRequest(validStart)); err != nil {
-		t.Fatal(err)
+	send := f.negotiateUserInput(t)
+	if reply := send(startRequest(validStart)); reply.Outcome != wire.OutcomeOK {
+		t.Fatalf("start = %+v", reply)
 	}
 	if params := string(f.native.last("thread/start")); !strings.Contains(params, `"features":{"default_mode_request_user_input":false}`) {
 		t.Fatalf("thread/start params = %s, want request_user_input disabled", params)
@@ -179,7 +248,7 @@ func TestUserInputWithoutNegotiatedQuestionTextIsDeclined(t *testing.T) {
 // yet still waits for the reply (observed live), so it is a question like any other.
 func TestNonBlockingUserInputIsStillAQuestion(t *testing.T) {
 	f := setup(t)
-	f.raiseUserInput(t, `{"threadId":"thread-1","turnId":"turn-1","itemId":"ask-1","isBlocking":false,"questions":[{"id":"a","header":"A","question":"Why?"}]}`, true)
+	f.raiseUserInput(t, `{"threadId":"thread-1","turnId":"turn-1","itemId":"ask-1","isBlocking":false,"questions":[{"id":"a","header":"A","question":"Why?"}]}`)
 	waitFor(t, func() bool { return len(f.attentionEntries(t)) == 1 })
 	if got := f.lastReply(t); got != "" {
 		t.Fatalf("native reply = %s, want none until the question is answered", got)

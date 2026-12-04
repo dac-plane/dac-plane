@@ -1,6 +1,7 @@
 package conformance
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/binary"
@@ -209,6 +210,7 @@ func scenarioQuestionCapability(ctx context.Context, h *harness, f Fixture) erro
 		return nil
 	}
 	cursor := *f.QuestionCursor
+	var original *wire.Entry
 	for _, selected := range [][]string{{wire.CapabilityAttentionQuestion}, nil, {wire.CapabilityAttentionQuestion}} {
 		_ = h.current.conn.Close(websocket.StatusNormalClosure, "test replacement connection")
 		if err := h.open(ctx, reconnectTimeout, selected...); err != nil {
@@ -229,29 +231,43 @@ func scenarioQuestionCapability(ctx context.Context, h *harness, f Fixture) erro
 		if err != nil {
 			return err
 		}
+		if !boundsCursor(observed, cursor, f.Provider) || observed.Generation != cursor.Generation {
+			return errors.New("question event does not match the subscribed cursor")
+		}
 		if len(selected) == 0 {
 			if observed.Body.Kind != wire.StreamCursorTooOld {
 				return fmt.Errorf("legacy connection received %s, want cursor_too_old", observed.Body.Kind)
 			}
 			continue
 		}
-		if observed.Body.Kind != wire.StreamRows || !hasQuestion(observed.Body.Rows.Entries) {
+		if observed.Body.Kind != wire.StreamRows {
 			return errors.New("capable connection did not receive the buffered question")
+		}
+		question := questionEntry(observed.Body.Rows.Entries)
+		if question == nil {
+			return errors.New("capable connection did not receive the buffered question")
+		}
+		if original == nil {
+			original = question
+		} else if question.Sequence != original.Sequence || question.UpdatedSequence != original.UpdatedSequence ||
+			question.PayloadHash != original.PayloadHash || !bytes.Equal(question.Payload, original.Payload) {
+			return errors.New("buffered question's sequence, hash or payload changed after reconnect")
 		}
 	}
 	return nil
 }
 
-func hasQuestion(entries []wire.Entry) bool {
-	for _, entry := range entries {
+func questionEntry(entries []wire.Entry) *wire.Entry {
+	for i := range entries {
+		entry := &entries[i]
 		var payload struct {
 			Question json.RawMessage `json:"question"`
 		}
 		if entry.Kind == "attention.requested" && json.Unmarshal(entry.Payload, &payload) == nil && len(payload.Question) > 0 {
-			return true
+			return entry
 		}
 	}
-	return false
+	return nil
 }
 
 func scenarioReconnectWithOpenStream(ctx context.Context, h *harness, f Fixture) error {
