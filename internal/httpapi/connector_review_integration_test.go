@@ -31,11 +31,11 @@ func connectorReviewFixture(t *testing.T) (*surface, httpapi.SubmissionBody, lif
 	t.Helper()
 	s := newSurface(t)
 	submission := decodeInto[httpapi.SubmissionBody](t, s.do(t, call{method: "POST", path: "/tasks", as: "owner", key: "task", body: s.submitBody()}), 201)
-	c, ports := prepareConnectorReview(t, s, submission)
-	return s, submission, c, ports
+	c, wire, _ := prepareConnectorReview(t, s, submission)
+	return s, submission, c, wire.Registry
 }
 
-func prepareConnectorReview(t *testing.T, s *surface, submission httpapi.SubmissionBody) (lifecycle.Connection, application.ConnectorPorts) {
+func prepareConnectorReview(t *testing.T, s *surface, submission httpapi.SubmissionBody) (lifecycle.Connection, *wiretest.Wire, *simulator.Connector) {
 	t.Helper()
 	s.dispatch(t, submission.Operation.ID)
 	s.seed(t, func(u *store.UnitOfWork) error {
@@ -66,7 +66,7 @@ func prepareConnectorReview(t *testing.T, s *surface, submission httpapi.Submiss
 		return err
 	})
 	connector.Consent(c.ID, "private-review-credential")
-	return c, wire.Registry
+	return c, wire, connector
 }
 
 func reviewGrant(t *testing.T, s *surface, task ids.TaskID, c lifecycle.Connection, permission identity.Permission) lifecycle.ConnectionGrant {
