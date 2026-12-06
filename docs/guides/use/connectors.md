@@ -1,102 +1,88 @@
 # Connect external applications
 
-A connection lets work use an external account while its credential stays with a
-connector adapter. The surface and the runtime receive references and safe
-results. dac-plane owns each grant, approval, limit and audit entry.
+Connect GitHub when an agent needs to look up an issue, list repositories, or
+leave an issue comment. For example, a support team can let an agent read issues
+as it triages requests and require a person to approve each comment before it is
+posted. dac-plane keeps the GitHub credential in the connector and records
+which work used it.
 
-## Register and authorize
+## Set up your company's GitHub App { #reference-github-connector }
 
-Register a provider in the `connector` role and bind its adapter identity using
-the normal provisioning commands. Create a connection with the
-[Surface API](surface-api.md#connections-and-grants), open its authorization URL,
-and complete consent through the connector. Complete the connection in the
-Surface API with the `confirmation` proof returned only to the callback browser.
-Forwarding an authorization URL does not give its sender this proof. The response identifies the external
-account and its reported permissions.
+A GitHub organization owner or App manager sets up the App. Your platform team
+deploys the GitHub connector and makes it available to your company's tenant.
 
-Only the connection's owner grants or removes it. A grant names one task or one
-active agent, its tools, `ask` or `always`, an expiry and a maximum number of calls
-per task. Agent grants cover only tasks owned by the connection's owner; delegating
-a task as another principal does not grant access to that owner's account.
+1. Choose an HTTPS callback URL on the connector that employees' browsers can
+   reach, such as `https://connect.example.com/github/callback`. Choose the
+   page in your product where employees return after consent.
+2. In your GitHub organization's settings, open **Developer settings**,
+   **GitHub Apps**, then **New GitHub App**. Enter a name employees will
+   recognize, your product's home page, and the callback URL from step 1.
+   Keep user access tokens expiring. Turn off webhooks and leave the option
+   to request user authorization during installation unchecked. Employees
+   authorize their own connections from your product.
+3. Under **Repository permissions**, use **Issues: Read-only** for issue
+   lookup or **Issues: Read and write** if agents should also post comments.
+   **Metadata: Read-only** is enough to list repositories. For an internal App
+   owned by the company that installs it, select **Only on this account**.
+4. Create the App. Open **Install App**, choose the company account, and
+   select **Only select repositories**. Start with the repositories where the
+   team wants the agent to work. A connection acts on behalf of the employee
+   who authorized it, so that employee needs access to the selected repositories.
+5. Give the platform team the App's **Client ID** and store its **Client
+   secret** in the company's secret manager. Configure the connector with those
+   credentials, the exact callback URL, the product's return page, and a
+   persistent encrypted vault with a separately stored key. Register the
+   connector for the company's tenant and enable the connector gateway so
+   the runtime can reach it. See the [GitHub connector settings](../reference/configuration.md#dac-github-adapter)
+   and [gateway settings](../reference/configuration.md#connector-gateway).
 
-## Calls and approvals
+Each company uses the App configured for its deployment. Employees authorize
+that App from the product.
 
-Configure the [gateway URL and signing key](../reference/configuration.md#connector-gateway).
-A runtime that negotiates `connector.gateway` receives an attempt bearer outside
-its prompt. The Codex adapter is the gateway's MCP client: when the thread starts
-it lists the attempt's tools and offers them to the model as plain functions, and
-it relays each call to the gateway with the bearer
-([ADR-0024](https://github.com/dac-plane/dac-plane/blob/main/docs/adr/0024-relay-connector-tools-to-codex-as-dynamic-tools.md)).
-Adapters that do not negotiate the capability receive no gateway field.
-A runtime may open its session and list tools while its attempt is still
-starting; a call waits until the attempt executes. When dac-plane's certificate
-is issued by a private CA, the Codex adapter trusts it through
-`DAC_ADAPTER_CA_FILE`, as it does for the adapter connection.
+## Connect an employee's GitHub account { #register-and-authorize }
 
-The runtime sees tools belonging to active connections granted to its work. Each
-name combines its connection ID and tool name. Calling a tool rechecks the
-connection, ownership, grant, expiry, tenant policy and task call ceiling.
-An unavailable connector is omitted from `tools/list`; healthy connections remain
-available and operators receive a warning with connection and provider IDs.
-Explicit tenant denials always win. Authorized calls record `AuthorityUse`, audit,
-a durable dispatch and the exact input digest in one transaction.
+While signed in to the product, the employee starts a GitHub connection and
+follows the link to GitHub. They confirm the work account and review the access
+GitHub requests. After consent, the product finishes connecting the account
+using the proof delivered to the browser. Check that the connection is active
+and shows the expected GitHub account before granting access.
 
-`ask` creates an action-approval attention request. Approve or deny it through the
-normal Surface API attention decision. Before deciding, the task owner reads
-`GET /v1/tenants/{tenant}/attention/{attention}/connector-call` to inspect the
-connection, tool and exact proposed arguments. Its input digest matches the
-attention request; use its ETag as the decision's `If-Match`. Other principals,
-including tenant readers, cannot read these arguments. Approval covers the exact tool, connection
-and input; changed input needs another approval. The gateway waits up to two
-minutes, sending progress when requested. If it times out, check the task's pending
-approval and retry the same tool and arguments. Expired or revoked pending waits
-are closed by the worker. Denying a waiting request ends that request even if
-another covering grant becomes available.
+## Grant access and verify the first task { #calls-and-approvals }
 
-Revoking a grant blocks further calls during a running attempt. Removing a
-connection also revokes all its grants atomically and records `removing` until
-credential destruction is confirmed. The reconciliation loop finishes removals
-after a process restart. Retry batches rotate through the backlog so unavailable
-adapters do not block later removals. Already dispatched calls receive cancellation requests;
-requests that may have reached the external service remain uncertain until there
-is evidence of their outcome. The worker reads recorded results with `read_call`
-and never repeats an unknown `call_tool` effect.
+1. As the connection owner, grant access to one task or to an agent running
+   your own work. Select the tools it needs, set an expiry and a maximum number
+   of calls per task, and choose whether each call needs approval.
+2. Try a read first. For example, ask the agent for the title and status of a
+   known issue in an installed repository. Check that the result matches
+   GitHub and that the call appears in the audit trail.
+3. For comments, choose **Ask** on the grant. Check the proposed repository,
+   issue, and exact comment text before approving or denying the call.
+   GitHub attributes a successful comment to the employee through the App.
+   Tenant policy can enforce stricter limits than the grant.
 
-## Reference GitHub connector
+The connector reads issue details, lists the first 30 accessible repositories,
+and posts issue comments. Select only the tools the task needs.
 
-Build `adapters/github/cmd/dac-github-adapter` from its Go module, or build the
-Docker target `dac-github-adapter`. Configure a GitHub App with the exact callback
-URL, expiring user access tokens, and only the repository permissions needed for
-its tools. The connector offers `get_issue`, `create_comment` and
-`list_repositories`; each returns selected fields rather than an unrestricted
-GitHub response. Repository listing returns the first 30 accessible repositories.
+## Revoke or troubleshoot access
 
-The App OAuth web flow uses a single-use state and PKCE. Its user access and refresh
-tokens live in the connector's encrypted vault. Renewal retains prior credentials
-until removal confirms their revocation; it never drops a still-live credential.
-Removal revokes each stored access token and destroys its local refresh token.
-An ambiguous remote write remains uncertain after restart and is never resent.
+| Situation | What to do |
+|---|---|
+| An agent or task no longer needs access | Revoke its grant. Further calls that relied on it are blocked, including during a running task. A write GitHub already accepted can remain visible. |
+| An account should be disconnected | Have the connection owner remove it. This revokes its grants and GitHub credentials. Confirm that it reaches **Removed**. |
+| A repository or issue is missing | Check that the App is installed on the repository, the connected account can access it, and the grant includes the tool. |
+| The connection stays pending | Check that the employee returned to the product after consent and that the callback URL in GitHub exactly matches the connector's configured URL. |
 
-See [connector configuration](../reference/configuration.md#dac-github-adapter).
-Create the vault key as exactly 32 random bytes and mount it separately from the
-vault. Keep encrypted backups of the vault and protect the key through the
-substrate's secret mechanism. Losing the key loses access to the sealed records;
-rotating it requires an explicit decrypt-and-reseal maintenance operation, which
-this adapter does not automate. Do not delete the vault as a substitute for
-remote token revocation.
+During offboarding, remove the employee's repository access in GitHub. To
+withdraw the App's access to a private repository for everyone, remove that
+repository from the App installation.
 
-Run `just test-github-adapter` for deterministic OAuth, refresh, encryption,
-revocation, cancellation, projection and unknown-effect checks against a fake
-GitHub server. `just test-conformance` also exercises the connector role over the
-published adapter protocol. These checks require no live credential. The live
-adapter recipe is described in the module README.
+## Deployment controls { #runtime-network-boundary }
 
-## Runtime network boundary
+Allow the connector to reach GitHub. Restrict the runtime host to your model
+provider and dac-plane, and keep agent commands in an environment with no
+internet access. Configure this in your deployment firewall or egress proxy.
+Before onboarding employees, verify that an agent can use GitHub through its
+grant and that a direct GitHub request from the runtime host is blocked.
 
-Restrict the runtime adapter host's egress outside the agent process to the
-configured model provider and dac-plane. Connector adapters have separate egress
-to their external applications. Keep sandbox commands without internet access.
-The reference Compose network does not enforce a hostname allowlist for the
-runtime host: enforce it in the deployment firewall or egress proxy, then verify
-that a direct runtime-host request to GitHub is blocked while model and gateway
-requests work. A simulator pass is not evidence of that deployment boundary.
+Product teams implementing these screens can use the
+[connections and grants API reference](surface-api.md#connections-and-grants).
