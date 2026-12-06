@@ -10,8 +10,9 @@
 // connector and lights the records dac-plane writes. At the end of a loop every
 // group moves to another tool while the records stay lit.
 //
-// With reduced motion requested, the diagram is drawn once with every record
-// lit and nothing moves.
+// The Pause button holds the loop where it is, dot and caption included. With
+// reduced motion requested, the diagram is drawn once with every record lit,
+// nothing moves, and the button is hidden.
 (function () {
   "use strict";
 
@@ -21,6 +22,7 @@
   }
   var canvas = figure.querySelector(".dp-flow__canvas");
   var caption = figure.querySelector(".dp-flow__caption");
+  var toggle = figure.querySelector(".dp-flow__toggle");
   var logoBase = figure.getAttribute("data-logos");
   var iconSprite = figure.getAttribute("data-icons");
   var NS = "http://www.w3.org/2000/svg";
@@ -159,6 +161,7 @@
 
   var view; // what the current drawing holds, rebuilt on every draw()
   var run = 0; // bumped to stop a running loop
+  var paused = false;
 
   function draw() {
     var layout = narrow.matches ? layouts.narrow() : layouts.wide();
@@ -247,12 +250,33 @@
     });
   }
 
-  function wait(ms, token) {
+  // Calls step(elapsed) on every frame with the time spent unpaused, until it
+  // returns true. Rejects once the loop has been stopped.
+  function clock(token, step) {
     return new Promise(function (resolve, reject) {
-      setTimeout(function () {
-        if (token === run) { resolve(); } else { reject(); }
-      }, ms);
+      var elapsed = 0;
+      var last = null;
+      function frame(now) {
+        if (token !== run) {
+          reject();
+          return;
+        }
+        if (last !== null && !paused) {
+          elapsed += now - last;
+        }
+        last = now;
+        if (step(elapsed)) {
+          resolve();
+        } else {
+          requestAnimationFrame(frame);
+        }
+      }
+      requestAnimationFrame(frame);
     });
+  }
+
+  function wait(ms, token) {
+    return clock(token, function (elapsed) { return elapsed >= ms; });
   }
 
   // Moves a dot along one connector, towards dac-plane for "in".
@@ -263,29 +287,19 @@
     var dot = make("circle", { r: view.size.packet, class: "dp-flow__packet" + (move[2] === "ask" ? " is-ask" : "") }, view.svg);
     line.path.classList.add("is-busy");
     var duration = 600;
-    var start = null;
-    return new Promise(function (resolve, reject) {
-      function frame(now) {
-        if (token !== run) {
-          dot.remove();
-          reject();
-          return;
-        }
-        if (start === null) { start = now; }
-        var t = Math.min((now - start) / duration, 1);
-        var eased = t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
-        var at = line.path.getPointAtLength(length * (forward ? eased : 1 - eased));
-        dot.setAttribute("cx", at.x);
-        dot.setAttribute("cy", at.y);
-        if (t < 1) {
-          requestAnimationFrame(frame);
-        } else {
-          dot.remove();
-          line.path.classList.remove("is-busy");
-          resolve();
-        }
-      }
-      requestAnimationFrame(frame);
+    return clock(token, function (elapsed) {
+      var t = Math.min(elapsed / duration, 1);
+      var eased = t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
+      var at = line.path.getPointAtLength(length * (forward ? eased : 1 - eased));
+      dot.setAttribute("cx", at.x);
+      dot.setAttribute("cy", at.y);
+      return t >= 1;
+    }).then(function () {
+      dot.remove();
+      line.path.classList.remove("is-busy");
+    }, function () {
+      dot.remove();
+      throw new Error("stopped");
     });
   }
 
@@ -322,9 +336,19 @@
     chain.then(function () { loop(token); }, function () { /* stopped */ });
   }
 
+  function setPaused(value) {
+    paused = value;
+    figure.classList.toggle("is-paused", paused);
+    toggle.setAttribute("aria-pressed", String(paused));
+    toggle.textContent = paused ? "Play" : "Pause";
+  }
+
+  toggle.addEventListener("click", function () { setPaused(!paused); });
+
   function start() {
     run += 1;
     draw();
+    toggle.hidden = still.matches;
     if (still.matches) {
       light(records, true);
       caption.textContent = "Swap the interface, the agents or where they run. dac-plane keeps the record.";

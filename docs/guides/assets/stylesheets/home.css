@@ -8,7 +8,7 @@ body:has(.dp-home) {
   --dp-edge: #262d38;
   --dp-text: #e8ecf1;
   --dp-dim: #8a95a4;
-  --dp-faint: #5c6675;
+  --dp-faint: #808b9a; /* at least 4.5:1 on every surface it is used on */
   --dp-signal: #e0a526;
   --dp-sans: "IBM Plex Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
   --dp-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
@@ -243,6 +243,33 @@ body:has(.dp-home) .md-main__inner {
   font-size: 0.75rem;
   line-height: 1.35;
   text-wrap: balance;
+}
+
+.dp-flow__toggle {
+  display: block;
+  margin: 0.2rem auto 0;
+  padding: 0.25rem 0.8rem;
+  border: 1px solid var(--dp-edge);
+  border-radius: 0.4rem;
+  background: none;
+  color: var(--dp-dim);
+  font: inherit;
+  font-size: 0.7rem;
+  cursor: pointer;
+}
+
+.dp-flow__toggle:hover {
+  color: var(--dp-text);
+  border-color: var(--dp-dim);
+}
+
+.dp-flow__toggle:focus-visible {
+  outline: 2px solid var(--dp-signal);
+  outline-offset: 3px;
+}
+
+.dp-flow.is-paused .dp-flow__line.is-busy {
+  animation-play-state: paused;
 }
 
 /* The line and the two ways in */
