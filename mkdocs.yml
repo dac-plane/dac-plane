@@ -11,12 +11,24 @@ docs_dir: docs/guides
 site_dir: .work/site
 
 theme:
+  # home.html is the landing page template that index.md selects; the guide
+  # itself starts at overview.md.
+  custom_dir: docs/overrides
   # The theme fetches fonts from Google unless this is off; the site makes no
   # request outside its own origin.
   font: false
+  # One dark look for the landing page and the guide. The colours are set in
+  # assets/stylesheets/extra.css.
+  palette:
+    scheme: slate
+    primary: custom
+    accent: custom
   features:
     - content.code.copy
     - navigation.sections
+
+extra_css:
+  - assets/stylesheets/extra.css
 
 markdown_extensions:
   - admonition
@@ -28,7 +40,7 @@ markdown_extensions:
   - pymdownx.superfences
 
 nav:
-  - Home: index.md
+  - Overview: overview.md
   - Why dac-plane: why-dac-plane.md
   - Getting started: getting-started.md
   - Concepts: concepts.md

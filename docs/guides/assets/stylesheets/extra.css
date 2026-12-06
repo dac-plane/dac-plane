@@ -1,0 +1,30 @@
+/* The guide's colours: the slate scheme, tuned to the landing page
+   (docs/overrides/home.html) so the site reads as one dark product. */
+
+[data-md-color-scheme="slate"] {
+  --md-hue: 215;
+  --md-default-bg-color: #10141a;
+  --md-primary-fg-color: #10141a;
+  --md-primary-fg-color--light: #181d25;
+  --md-primary-fg-color--dark: #0c0f14;
+  --md-primary-bg-color: #e8ecf1;
+  --md-primary-bg-color--light: #8a95a4;
+  --md-accent-fg-color: #e0a526;
+  --md-typeset-a-color: #9db8d9;
+  --md-code-bg-color: #181d25;
+  --md-footer-bg-color: #0c0f14;
+  --md-footer-bg-color--dark: #0a0d11;
+}
+
+/* The header sits on the page rather than in a coloured band. */
+[data-md-color-scheme="slate"] .md-header {
+  border-bottom: 1px solid #262d38;
+  box-shadow: none;
+}
+
+/* The guide's diagrams are drawn on light paper; keep them on it. */
+.md-typeset img[src$=".png"] {
+  padding: 0.8rem;
+  border-radius: 0.5rem;
+  background: #f6f7f9;
+}
