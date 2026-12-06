@@ -1,0 +1,57 @@
+{#-
+  The landing page. index.md selects it with `template: home.html`. It is one
+  screen about the product: a diagram of how work flows through it, one line,
+  and two ways in.
+  The guide itself starts at overview.md.
+-#}
+{% extends "main.html" %}
+
+{% block styles %}
+  {{ super() }}
+  <link rel="stylesheet" href="{{ 'assets/stylesheets/home.css' | url }}">
+{% endblock %}
+
+{% block htmltitle %}
+  <title>{{ config.site_name }}</title>
+{% endblock %}
+
+{% block header %}
+  <header class="dp-bar" data-md-component="header">
+    <a class="dp-bar__name" href="./">dac-plane</a>
+    <nav class="dp-bar__links" aria-label="Site">
+      <a href="{{ 'overview/' | url }}">Documentation</a>
+      <a href="{{ config.repo_url }}">GitHub</a>
+    </nav>
+  </header>
+{% endblock %}
+
+{% block tabs %}{% endblock %}
+{% block site_nav %}{% endblock %}
+
+{% block container %}
+  <div class="md-content dp-home" data-md-component="content">
+    <a id="__skip" tabindex="-1"></a>
+    <figure class="dp-flow" data-logos="{{ 'assets/logos/' | url }}" data-icons="{{ 'assets/icons/records.svg' | url }}" aria-label="Your product calls dac-plane through the Surface API, and an identity provider issues the tokens. Agent runtimes, environments, connectors, enforcement and artifact stores connect to it through adapters, and each can be swapped for another tool. dac-plane keeps the record: task, attempt, question, decision, budget, artifact, audit, result and review.">
+      <div class="dp-flow__canvas"></div>
+      <figcaption class="dp-flow__caption">Swap the interface, the agents or where they run. dac-plane keeps the record.</figcaption>
+    </figure>
+
+    <h1 class="dp-title">The control plane for agent work inside your product.</h1>
+    <p class="dp-lede">
+      Tasks, approvals, budgets and reviews, kept in one place while you swap agents and sandboxes.
+      Open source and self-hosted.
+    </p>
+
+    <nav class="dp-actions" aria-label="Start here">
+      <a class="dp-button dp-button--primary" href="{{ 'getting-started/' | url }}">Get started</a>
+      <a class="dp-button" href="{{ 'overview/' | url }}">Documentation</a>
+    </nav>
+  </div>
+{% endblock %}
+
+{% block footer %}{% endblock %}
+
+{% block scripts %}
+  {{ super() }}
+  <script src="{{ 'assets/javascripts/home.js' | url }}"></script>
+{% endblock %}

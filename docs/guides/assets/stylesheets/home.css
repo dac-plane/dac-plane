@@ -1,0 +1,348 @@
+/* The landing page (docs/overrides/home.html): one dark screen about the
+   product. Everything is scoped to the page that contains .dp-home, so the
+   guide keeps the theme's own styles. */
+
+body:has(.dp-home) {
+  --dp-ground: #10141a;
+  --dp-panel: #181d25;
+  --dp-edge: #262d38;
+  --dp-text: #e8ecf1;
+  --dp-dim: #8a95a4;
+  --dp-faint: #5c6675;
+  --dp-signal: #e0a526;
+  --dp-sans: "IBM Plex Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+  --dp-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+
+  background: var(--dp-ground);
+  color: var(--dp-text);
+}
+
+body:has(.dp-home) .md-container {
+  display: flex;
+  flex-direction: column;
+  min-height: 100vh;
+  padding-top: 0;
+}
+
+body:has(.dp-home) .md-main {
+  display: flex;
+  flex-grow: 1;
+}
+
+body:has(.dp-home) .md-main__inner {
+  flex-grow: 1;
+  max-width: none;
+  margin: 0;
+  padding: 0;
+}
+
+/* Top bar */
+
+.dp-bar {
+  position: fixed;
+  inset: 0 0 auto;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 3.6rem;
+  padding: 0 2rem;
+  background: var(--dp-ground);
+  font-family: var(--dp-sans);
+  font-size: 0.8rem;
+}
+
+.dp-bar a {
+  color: var(--dp-dim);
+  text-decoration: none;
+}
+
+.dp-bar a:hover,
+.dp-bar a:focus-visible,
+.dp-bar .dp-bar__name {
+  color: var(--dp-text);
+}
+
+.dp-bar__name {
+  font-weight: 600;
+}
+
+.dp-bar__links {
+  display: flex;
+  gap: 1.6rem;
+}
+
+/* The screen */
+
+.dp-home {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  min-height: 100vh;
+  padding: 4.2rem 1.5rem 3rem;
+  font-family: var(--dp-sans);
+  text-align: center;
+}
+
+/* The flow diagram, drawn by home.js */
+
+.dp-flow {
+  width: 100%;
+  max-width: 60rem;
+  margin: 0;
+}
+
+.dp-flow__svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  overflow: visible;
+}
+
+.dp-flow__line {
+  fill: none;
+  stroke: var(--dp-edge);
+  stroke-width: 1.5;
+  stroke-dasharray: 4 5;
+  transition: stroke 200ms ease-out;
+}
+
+.dp-flow__line.is-busy {
+  stroke: var(--dp-dim);
+  animation: dp-flow-march 600ms linear infinite;
+}
+
+@keyframes dp-flow-march {
+  to {
+    stroke-dashoffset: -9;
+  }
+}
+
+.dp-flow__edge {
+  fill: var(--dp-faint);
+  font-family: var(--dp-sans);
+}
+
+.dp-flow__node {
+  fill: var(--dp-panel);
+  stroke: var(--dp-edge);
+}
+
+.dp-flow__role {
+  fill: var(--dp-faint);
+  font-family: var(--dp-sans);
+}
+
+.dp-flow__name {
+  fill: var(--dp-text);
+  font-family: var(--dp-sans);
+  font-weight: 500;
+  transition: opacity 300ms ease-out;
+}
+
+.dp-flow__name.is-swapping {
+  opacity: 0;
+}
+
+/* Tools: one treatment for every logo. The active tool is in colour on a
+   light tile; the others wait in grey. */
+.dp-flow__tile {
+  fill: #eef1f5;
+}
+
+.dp-flow__tool {
+  opacity: 0.35;
+  filter: grayscale(1);
+  transition: opacity 400ms ease-out, filter 400ms ease-out;
+}
+
+.dp-flow__tool.is-active {
+  opacity: 1;
+  filter: none;
+}
+
+.dp-flow__tool.is-active .dp-flow__tile {
+  stroke: var(--dp-text);
+  stroke-width: 1.5;
+}
+
+.dp-flow__plane {
+  fill: #141920;
+  stroke: #3a4352;
+  stroke-width: 1.5;
+}
+
+.dp-flow__title {
+  fill: var(--dp-text);
+  font-family: var(--dp-sans);
+  font-weight: 600;
+}
+
+.dp-flow__sub {
+  fill: var(--dp-faint);
+  font-family: var(--dp-sans);
+}
+
+.dp-flow__chip rect {
+  fill: transparent;
+  stroke: var(--dp-edge);
+  transition: fill 300ms ease-out, stroke 300ms ease-out;
+}
+
+.dp-flow__chip {
+  color: var(--dp-faint);
+  transition: color 300ms ease-out;
+}
+
+.dp-flow__chip text {
+  fill: currentColor;
+  font-family: var(--dp-mono);
+}
+
+.dp-flow__chip.is-lit rect {
+  fill: #222a35;
+  stroke: var(--dp-dim);
+}
+
+.dp-flow__chip.is-lit {
+  color: var(--dp-text);
+}
+
+/* The one record a person had to act on. */
+.dp-flow__chip.is-ask rect {
+  stroke: var(--dp-signal);
+}
+
+.dp-flow__chip.is-ask {
+  color: var(--dp-signal);
+}
+
+.dp-flow__packet {
+  fill: var(--dp-text);
+  stroke: rgba(232, 236, 241, 0.18);
+  stroke-width: 7;
+}
+
+.dp-flow__packet.is-ask {
+  fill: var(--dp-signal);
+  stroke: rgba(224, 165, 38, 0.22);
+}
+
+/* The step the loop is on, as one line under the diagram. Its height is
+   fixed so the page does not move when the text changes. */
+.dp-flow__caption {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 2.6em;
+  max-width: 36rem;
+  margin: 0.8rem auto 0;
+  color: var(--dp-dim);
+  font-size: 0.75rem;
+  line-height: 1.35;
+  text-wrap: balance;
+}
+
+/* The line and the two ways in */
+
+.dp-title {
+  max-width: 36rem;
+  margin: 3rem 0 0;
+  text-wrap: balance;
+  color: var(--dp-text);
+  font-size: 1.7rem;
+  font-weight: 600;
+  line-height: 1.25;
+  letter-spacing: -0.015em;
+}
+
+.dp-lede {
+  max-width: 32rem;
+  margin: 0.9rem 0 0;
+  text-wrap: pretty;
+  color: var(--dp-dim);
+  font-size: 0.9rem;
+  line-height: 1.6;
+}
+
+.dp-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0.8rem;
+  margin-top: 2rem;
+}
+
+.dp-button {
+  min-width: 9.5rem;
+  padding: 0.6rem 1.4rem;
+  border: 1px solid var(--dp-edge);
+  border-radius: 0.4rem;
+  color: var(--dp-text);
+  font-size: 0.8rem;
+  font-weight: 500;
+  text-decoration: none;
+  transition: border-color 150ms ease-out, background-color 150ms ease-out;
+}
+
+.dp-button:hover {
+  border-color: var(--dp-dim);
+}
+
+.dp-button--primary {
+  border-color: var(--dp-text);
+  background: var(--dp-text);
+  color: var(--dp-ground);
+}
+
+.dp-button--primary:hover {
+  border-color: #ffffff;
+  background: #ffffff;
+}
+
+.dp-button:focus-visible,
+.dp-bar a:focus-visible {
+  outline: 2px solid var(--dp-signal);
+  outline-offset: 3px;
+}
+
+@media screen and (max-width: 44.9375em) {
+  .dp-bar {
+    padding: 0 1.2rem;
+  }
+
+  /* On a phone the record would fill the first screen, so the line and the
+     two ways in come first. */
+  .dp-home {
+    justify-content: flex-start;
+    padding-top: 5rem;
+  }
+
+  .dp-flow {
+    order: 1;
+    margin-top: 2.5rem;
+  }
+
+  .dp-title {
+    margin-top: 0;
+  }
+
+  .dp-title {
+    font-size: 1.35rem;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dp-flow__line,
+  .dp-flow__line.is-busy,
+  .dp-flow__name,
+  .dp-flow__tool,
+  .dp-flow__chip,
+  .dp-flow__chip rect,
+  .dp-button {
+    animation: none;
+    transition: none;
+  }
+}

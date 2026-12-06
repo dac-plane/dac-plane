@@ -12,7 +12,7 @@ You build the interface your users work in and choose the runtimes and environme
 
 ## Documentation
 
-The [user guide](https://dac-plane.github.io/dac-plane/) is published from [`docs/guides`](docs/guides/index.md):
+The [user guide](https://dac-plane.github.io/dac-plane/) is published from [`docs/guides`](docs/guides/overview.md):
 
 * [Why dac-plane](docs/guides/why-dac-plane.md) - who it is for, what makes it different, what it is not, and how it relates to other tools
 * [Build an agent product](docs/guides/build-a-product.md) - what you build, what dac-plane provides, and the decisions in order
