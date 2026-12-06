@@ -258,7 +258,7 @@
       var last = null;
       function frame(now) {
         if (token !== run) {
-          reject();
+          reject(new Error("stopped"));
           return;
         }
         if (last !== null && !paused) {
@@ -297,9 +297,9 @@
     }).then(function () {
       dot.remove();
       line.path.classList.remove("is-busy");
-    }, function () {
+    }, function (stopped) {
       dot.remove();
-      throw new Error("stopped");
+      throw stopped;
     });
   }
 
