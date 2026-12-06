@@ -465,7 +465,7 @@ func TestA2AConnectorProposalApprovalAndDenial(t *testing.T) {
 	request.Agent = agent.ID
 	request.Provider, request.EnvironmentProvider = ids.ProviderID{}, ids.ProviderID{}
 	sub := decodeInto[httpapi.SubmissionBody](t, s.do(t, call{method: "POST", path: "/tasks", as: "owner", key: "connector-task", body: request}), 201)
-	connection, _ := prepareConnectorReview(t, s, sub)
+	connection, _, _ := prepareConnectorReview(t, s, sub)
 	reviewGrant(t, s, sub.Task.ID, connection, identity.PermissionAsk)
 	upstream := httptest.NewTLSServer(s.server.Config.Handler)
 	defer upstream.Close()
