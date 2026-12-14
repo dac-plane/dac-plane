@@ -5,7 +5,7 @@ ARG VERSION=dev
 ARG REVISION=unknown
 ARG KIT_VERSION=dev
 
-FROM golang:1.27.4-bookworm@sha256:ce59b41415e2524ae99926fe1f37ce48ba8c194dcbd2a56a65436cdcefa2bd34 AS build
+FROM golang:1.27.5-bookworm@sha256:d4287285014a0f2664e06158c254c19ac707abbdc2120e66cf6a5b6b6d29ed8f AS build
 
 WORKDIR /src
 
@@ -42,7 +42,7 @@ RUN --mount=type=cache,target=/go/pkg/mod \
     go build -mod=readonly -trimpath -ldflags="-s -w -buildid=" \
     -o /out/dac-kubernetes-adapter ./cmd/dac-kubernetes-adapter
 
-FROM golang:1.27.4-bookworm@sha256:ce59b41415e2524ae99926fe1f37ce48ba8c194dcbd2a56a65436cdcefa2bd34 AS codex-adapter-build
+FROM golang:1.27.5-bookworm@sha256:d4287285014a0f2664e06158c254c19ac707abbdc2120e66cf6a5b6b6d29ed8f AS codex-adapter-build
 
 WORKDIR /src
 COPY adapterkit/go.mod adapterkit/go.sum ./adapterkit/
@@ -78,7 +78,7 @@ RUN --mount=type=cache,target=/go/pkg/mod \
     go build -mod=readonly -trimpath -ldflags="-s -w -buildid=" \
     -o /out/dac-codex-adapter ./cmd/dac-codex-adapter
 
-FROM golang:1.27.4-bookworm@sha256:ce59b41415e2524ae99926fe1f37ce48ba8c194dcbd2a56a65436cdcefa2bd34 AS e2b-adapter-build
+FROM golang:1.27.5-bookworm@sha256:d4287285014a0f2664e06158c254c19ac707abbdc2120e66cf6a5b6b6d29ed8f AS e2b-adapter-build
 
 WORKDIR /src
 COPY adapterkit/go.mod adapterkit/go.sum ./adapterkit/
@@ -99,7 +99,7 @@ RUN --mount=type=cache,target=/go/pkg/mod \
     go build -mod=readonly -trimpath -ldflags="-s -w -buildid=" \
     -o /out/dac-e2b-adapter ./cmd/dac-e2b-adapter
 
-FROM golang:1.27.4-bookworm@sha256:ce59b41415e2524ae99926fe1f37ce48ba8c194dcbd2a56a65436cdcefa2bd34 AS s3-adapter-build
+FROM golang:1.27.5-bookworm@sha256:d4287285014a0f2664e06158c254c19ac707abbdc2120e66cf6a5b6b6d29ed8f AS s3-adapter-build
 
 WORKDIR /src
 COPY adapterkit/go.mod adapterkit/go.sum ./adapterkit/
@@ -120,7 +120,7 @@ RUN --mount=type=cache,target=/go/pkg/mod \
     go build -mod=readonly -trimpath -ldflags="-s -w -buildid=" \
     -o /out/dac-s3-adapter ./cmd/dac-s3-adapter
 
-FROM golang:1.27.4-bookworm@sha256:ce59b41415e2524ae99926fe1f37ce48ba8c194dcbd2a56a65436cdcefa2bd34 AS github-adapter-build
+FROM golang:1.27.5-bookworm@sha256:d4287285014a0f2664e06158c254c19ac707abbdc2120e66cf6a5b6b6d29ed8f AS github-adapter-build
 WORKDIR /src
 COPY adapterkit/go.mod adapterkit/go.sum ./adapterkit/
 COPY adapters/github/go.mod adapters/github/go.sum ./adapters/github/
