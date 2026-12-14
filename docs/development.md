@@ -1,5 +1,15 @@
 # Development guide
 
+Use this guide when you are changing dac-plane or its in-tree adapters.
+
+| What you want to do | Start here |
+|---|---|
+| Set up a checkout and verify a change | [Prerequisites](#prerequisites) and [Running tests](#running-tests) |
+| Work on an adapter in this repository | [Adapter modules](#adapter-modules) |
+| Verify a runtime, environment, store, or connector against a real provider | [Provider qualification](development/qualification/README.md) |
+| Build an adapter against dac-plane's public protocol | [Write an adapter](guides/extend/adapters.md) |
+| Set up dac-plane for a company or product | [Build an agent product](guides/build-a-product.md) |
+
 ## Prerequisites
 
 - Go 1.26.9 or a newer Go 1.26 patch release
@@ -30,6 +40,20 @@ Before opening a pull request, run the focused checks for your change and `git d
 ## Running the stack
 
 `just stack-up` starts the reference deployment with simulated providers, and `just stack-down` stops it. The [development profile](../deploy/compose/README.md#development-profile) explains what it generates. Its issuer, identities and results are test fixtures, not evidence that a real provider behaves correctly.
+
+## Adapter modules
+
+| Role | Module documentation |
+|---|---|
+| Runtime | [Codex](../adapters/codex/README.md) |
+| Environment | [E2B](../adapters/e2b/README.md) · [Kubernetes](guides/deploy/kubernetes-environments.md) |
+| Artifact store | [S3-compatible storage](../adapters/s3/README.md) |
+| Connector | [GitHub](../adapters/github/README.md) |
+
+When adding an adapter, document its build, configuration, and component tests
+next to the implementation. Put procedures that exercise a deployment or a
+combination of providers in the [qualification index](development/qualification/README.md).
+Put company setup and usage in the [product guides](guides/overview.md).
 
 ## Repository layout
 

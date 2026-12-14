@@ -210,6 +210,26 @@ qualify-a2a-tck:
 qualify-github-connector:
     cd {{ github_adapter_dir }} && go test -count=1 -v -tags=githubqualification -run '^TestLiveGitHubConnector$' ./...
 
+[doc('Qualify live Codex approval and revocation with a consented GitHub test connection')]
+[group('test')]
+qualify-codex-github-connector:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    umask 077
+    if [[ "${DAC_GITHUB_QUALIFICATION_WRITE:-}" != true ]]; then
+        echo "Set DAC_GITHUB_QUALIFICATION_WRITE=true to allow one comment on the dedicated GitHub test issue" >&2
+        exit 2
+    fi
+    set -a
+    source .work/stack/compose.env
+    set +a
+    mkdir -p .work/github-connector-qualification
+    run=$(mktemp -d "$PWD/.work/github-connector-qualification/run.XXXXXXXX")
+    echo "GitHub connector qualification evidence: $run"
+    git rev-parse HEAD > "$run/dac-plane-revision.txt"
+    go test -count=1 -v -timeout=7m -tags=codexqualification ./internal/codexqualification/ \
+        -run '^TestLiveCodexGitHubConnectorQualification$' 2>&1 | tee "$run/test.log"
+
 # Qualify the S3 adapter against a throwaway SeaweedFS pinned by digest (needs Docker).
 [doc('Qualify the artifact store against pinned SeaweedFS (needs Docker)')]
 [group('test')]
