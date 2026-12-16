@@ -178,6 +178,8 @@ and working directory, or the one absolute path a patch writes. The Codex adapte
 show whole without raising a request. That covers a command asking for extra permissions, network access or input
 to a running terminal, and a patch that writes more than one path, moves a file or asks for a writable root
 ([ADR-0035](https://github.com/dac-plane/dac-plane/blob/main/docs/adr/0035-decline-codex-approvals-a-responder-cannot-read.md)).
+On Codex, such an action is declined until the proposal contract can show it, and the agent is told it was declined.
+A request from another runtime that has no proposal can still be decided as before.
 Connector proposals use their separate `/attention/{attention}/connector-call` route.
 
 ## Connections and grants

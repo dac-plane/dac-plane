@@ -63,18 +63,36 @@ log. Neither carries the command or the callback.
 No tenant setting turns approval of these callbacks back on. Showing them would need a proposal that names the
 requested permissions, network target or every path exactly. That is a contract change, and it needs its own decision.
 
+## Not decided here
+
+[#217](https://github.com/dac-plane/dac-plane/issues/217) also suggests that the Surface API refuse `approve_once` on a
+request that has no proposal. This decision leaves that open, because it would change rules other runtimes rely on:
+
+- [ADR-0033](0033-confirm-runtime-approvals-over-a2a.md) lets a responder make any supported decision through the
+  Surface API on a request without a readable proposal.
+- The adapter guide tells an adapter to send the digest-only form when it cannot describe an effect.
+
+The maintainers need to decide whether the Surface API should refuse that approval, and for which runtimes. Until they
+do, the Surface API and the A2A gateway accept the decisions they accept today. A digest-only request from another
+runtime can still be approved through the Surface API. A Codex request never has that form, because the adapter
+declines it instead.
+
 ## Consequences
 
-On Codex, a command that needs extra permissions, network access, terminal input or a subcommand approval cannot be
-approved. Neither can a patch outside the writable roots that writes more than one path or moves a file. The model is
-told it was declined.
+The change is inside the Codex adapter. The wire contract, the schemas and the stored records stay the same.
+
+On Codex, these can no longer be approved, and the model is told they were declined:
+
+- a command that needs extra permissions, network access, terminal input or a subcommand approval;
+- a patch outside the writable roots that writes more than one path, or that moves a file;
+- a patch callback that asks for a writable root.
+
+Approving any of these again needs a proposal that can show it: the requested permissions or network target, more than
+one path, a move's source and destination, or a root. Each is a change to the proposal contract in `wire`, the JSON
+Schema, the stored proposal and the Surface API. It needs its own decision.
 
 An item's changes are held in memory only. After an adapter restart, a reissued file approval is declined unless
 Codex starts its item again first.
-
-The change is inside the Codex adapter. The wire contract, the schemas and the stored records stay the same. The Surface
-API and the A2A gateway still accept the decisions they accept today. A digest-only request from another runtime can
-still be approved through the Surface API.
 
 A request that an earlier adapter binary raised for such a callback can no longer be approved after the upgrade. Codex
 reissues the callback when the adapter restarts. The new binary declines it, and the stored request still names the
