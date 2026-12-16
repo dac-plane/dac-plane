@@ -78,6 +78,12 @@ The agent runtime adapter for Codex. It runs a pinned Codex app-server.
 | `DAC_CODEX_EXEC_SERVER_URL` | with the next | | Runs agent commands inside the environment: the exec-server address of a provisioned resource, with `{resource}` standing for its identifier. Set it together with `DAC_ENVIRONMENT_ATTACH_KEY_FILE`, or neither. |
 | `DAC_ENVIRONMENT_ATTACH_KEY_FILE` | with the previous | | File holding the key shared with the environment adapter, which lets this adapter attach to the resource's exec-server. |
 
+The adapter turns off Codex's hosted web search, `web_search = "disabled"`. It does this when it launches the
+app-server and again on every thread it starts or resumes, and there is no setting to turn it back on. Left unset, the
+pinned Codex resolves the setting to `cached` and can offer the model a hosted search tool. That tool's results would
+reach the model inside the model provider, where dac-plane neither sees nor records them. Turning it off closes that
+path. It does not confine the commands the agent runs; where they run and the deployment's egress rules cover those.
+
 ## dac-e2b-adapter
 
 The environment adapter for E2B sandboxes.
