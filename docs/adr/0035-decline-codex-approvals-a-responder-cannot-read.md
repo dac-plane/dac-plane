@@ -21,6 +21,11 @@ A proposed execpolicy amendment is different. Codex applies it only for the `acc
 which the adapter never sends. On `accept` the command runs once, as an ordinary one does. Codex attaches an amendment
 to most command prompts when the model honours prefix rules, so it is the common case, not an exception.
 
+Every Codex file approval had the digest-only form too. Its digest covered the callback, which in 0.165.0 holds the
+thread, turn, item, start time and reason, and no path. Under the adapter's `on-request` policy, Codex asks to approve a
+patch only when it cannot keep the patch inside the writable roots. Those are the writes that most need their path
+shown.
+
 ## Decision
 
 The Codex adapter raises a runtime approval only with a typed proposal that shows everything an `accept` would do. It
@@ -37,16 +42,35 @@ A `proposedExecpolicyAmendment` does not stop a proposal, because the adapter ne
 digest still covers the whole callback, amendment included, so a reissued callback with a different amendment is
 declined like any other changed callback.
 
+A file-change callback gets an `fs.write` proposal when all of the following hold:
+
+- the file-change item Codex started for the same item id writes exactly one absolute path;
+- it adds, updates or deletes that path, without a move;
+- the callback has no `grantRoot`.
+
+Codex 0.165.0 sends the item, with each path and diff, before the callback, on the same ordered stream. The adapter
+reads notifications and requests from two queues, so before it handles a request it first handles the notifications
+already queued. The evidence digest covers the callback and the item's changes, so the action digest changes when any
+path or diff changes. The adapter keeps an item's changes in memory from its start until it completes or its turn ends.
+
+A grant root asks for writes anywhere under a directory for the rest of the session. The pinned Codex never sends one,
+but an upgrade can, and it is declined until a decision covers it. A patch that writes more than one path, or moves a
+file, is declined as well, because a proposal names one path.
+
 Each decline leaves a `progress` observation that names the native method and reference, and a warning in the adapter
 log. Neither carries the command or the callback.
 
 No tenant setting turns approval of these callbacks back on. Showing them would need a proposal that names the
-requested permissions or network target exactly. That is a contract change, and it needs its own decision.
+requested permissions, network target or every path exactly. That is a contract change, and it needs its own decision.
 
 ## Consequences
 
 On Codex, a command that needs extra permissions, network access, terminal input or a subcommand approval cannot be
-approved. The model is told it was declined and can try another way.
+approved. Neither can a patch outside the writable roots that writes more than one path or moves a file. The model is
+told it was declined.
+
+An item's changes are held in memory only. After an adapter restart, a reissued file approval is declined unless
+Codex starts its item again first.
 
 The change is inside the Codex adapter. The wire contract, the schemas and the stored records stay the same. The Surface
 API and the A2A gateway still accept the decisions they accept today. A digest-only request from another runtime can

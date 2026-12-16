@@ -71,8 +71,9 @@ Mapped threads and turns are resumed from persistent Codex state and the adapter
 Approval delivery is narrower: the decision is journaled before its native response, and a prepared
 decision is retried until it is durably marked delivered. Only `approve_once` and `deny` are mapped
 for approvals (and `answer` and `deny` for questions); the adapter never promotes a native approval to standing authority.
-A command approval is raised only with a proposal that shows its whole effect. A callback that asks for extra
-permissions, network access, terminal input or a subcommand is declined when it arrives (ADR-0035).
+An approval is raised only with a proposal that shows its whole effect. A command callback that asks for extra
+permissions, network access, terminal input or a subcommand is declined when it arrives. So is a file approval
+whose item does not write exactly one absolute path, or that carries a grant root (ADR-0035).
 
 ## Verification
 

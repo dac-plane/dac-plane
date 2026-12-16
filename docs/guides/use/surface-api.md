@@ -173,11 +173,11 @@ Use the `ETag` as `If-Match` when posting the decision. An approval once is boun
 Where policy allows standing approval, its authority follows the scope shown on the request.
 
 Only a named responder can read the proposal. Other callers and requests that are closed, expired, or
-have no stored proposal receive `404`. Codex supplies a proposal for each command approval it raises.
-The Codex adapter declines a command approval it cannot show whole, such as one asking for extra permissions,
-network access or input to a running terminal, without raising a request
+have no stored proposal receive `404`. Codex supplies a proposal for each approval it raises: the command
+and working directory, or the one absolute path a patch writes. The Codex adapter declines an approval it cannot
+show whole without raising a request. That covers a command asking for extra permissions, network access or input
+to a running terminal, and a patch that writes more than one path, moves a file or asks for a writable root
 ([ADR-0035](https://github.com/dac-plane/dac-plane/blob/main/docs/adr/0035-decline-codex-approvals-a-responder-cannot-read.md)).
-Codex file approvals remain digest-only because their callback supplies no exact target path.
 Connector proposals use their separate `/attention/{attention}/connector-call` route.
 
 ## Connections and grants
