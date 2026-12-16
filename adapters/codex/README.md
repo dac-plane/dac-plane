@@ -73,7 +73,7 @@ decision is retried until it is durably marked delivered. Only `approve_once` an
 for approvals (and `answer` and `deny` for questions); the adapter never promotes a native approval to standing authority.
 An approval is raised only with a proposal that shows its whole effect. A command callback that asks for extra
 permissions, network access, terminal input or a subcommand is declined when it arrives. So is a file approval
-whose item does not write exactly one absolute path, or that carries a grant root (ADR-0035).
+whose item does not write exactly one absolute path, or that carries a grant root (ADR-0037).
 
 ## Verification
 

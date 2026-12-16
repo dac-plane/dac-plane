@@ -1,4 +1,4 @@
-# ADR-0035: Decline Codex approvals a responder cannot read
+# ADR-0037: Decline Codex approvals a responder cannot read
 
 - Status: Accepted
 - Date: 2026-12-16
