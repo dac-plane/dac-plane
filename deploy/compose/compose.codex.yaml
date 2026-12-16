@@ -75,6 +75,9 @@ services:
       DAC_CODEX_MODEL: deepseek-v4-flash-0731
       DAC_CODEX_BASE_URL: https://api.ai.camer.digital/v1
       DAC_CODEX_API_KEY_FILE: /run/secrets/camer_api_key
+      # Qualification runs commands in this container unless a layer such as
+      # compose.containment.yaml configures an exec-server, which turns it off.
+      DAC_CODEX_ALLOW_LOCAL_EXEC: "true"
     configs:
       - source: dev_ca
         target: /run/config/ca.crt
