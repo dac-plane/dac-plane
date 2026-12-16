@@ -1121,6 +1121,14 @@ func (a *Adapter) processNativeRequest(m appserver.Message) {
 	if err != nil {
 		return
 	}
+	var proposal wire.ActionProposal
+	if action == "process.exec" {
+		var ok bool
+		if proposal, ok = commandProposal(m.Params, digest); !ok {
+			a.declineUndescribed(op, m, p.ItemID)
+			return
+		}
+	}
 	request := journal.NativeRequest{NativeRef: p.ItemID, Operation: op.ID, Method: m.Method, Session: a.session, RequestID: m.ID, EvidenceDigest: digest}
 	if err := a.config.Journal.PutNativeRequest(request); err != nil {
 		if errors.Is(err, journal.ErrPayloadMismatch) {
@@ -1133,20 +1141,37 @@ func (a *Adapter) processNativeRequest(m appserver.Message) {
 		"scope": map[string]string{"class": "global"}, "expires_at": a.config.Now().Add(15 * time.Minute),
 	}
 	observations := []journal.Observation{{Native: "attention:" + p.ItemID, Kind: "attention.requested", Payload: attention}}
-	if action == "process.exec" {
-		if proposal, ok := commandProposal(m.Params, digest); ok {
-			attention["action_digest"] = proposal.Digest()
-			observations = append(observations, journal.Observation{
-				Native: "effect:" + p.ItemID, Kind: "tool.effect",
-				Payload: map[string]any{"native_ref": p.ItemID, "proposal": proposal},
-			})
-		}
+	if proposal.Action != "" {
+		attention["action_digest"] = proposal.Digest()
+		observations = append(observations, journal.Observation{
+			Native: "effect:" + p.ItemID, Kind: "tool.effect",
+			Payload: map[string]any{"native_ref": p.ItemID, "proposal": proposal},
+		})
 	}
 	_, _ = a.config.Journal.AppendEvents(op.ID, observations...)
 }
 
-// commandProposal selects ordinary command callbacks whose exact command and
-// cwd the pinned native API supplies. A file grant root is not a target path.
+// declineUndescribed refuses a native approval whose effect no proposal can
+// show. Raising it would ask a responder to approve what they cannot read, and
+// Codex would act on the accept with everything the callback asked for.
+func (a *Adapter) declineUndescribed(op journal.Operation, m appserver.Message, item string) {
+	if err := a.config.Native.Reply(m.ID, map[string]string{"decision": "decline"}); err != nil {
+		a.logDecisionFailure("native_reply_failed", err)
+		return
+	}
+	if a.config.Logger != nil {
+		a.config.Logger.Warn("Codex approval declined: its effect cannot be shown to a responder", "native_method", m.Method)
+	}
+	_, _ = a.config.Journal.AppendEvent(op.ID, "declined:"+journal.Key(m.Method, string(m.Params)), "progress",
+		map[string]any{"native_method": m.Method, "native_ref": item, "declined": "undescribed_approval"})
+}
+
+// commandProposal selects command callbacks whose whole effect, once accepted,
+// is the exact command and cwd the pinned native API supplies. Extra
+// permissions, a network target, stdin and subcommand callbacks reach further
+// than that. A proposed execpolicy amendment does not: Codex applies it only
+// for acceptWithExecpolicyAmendment, which the adapter never sends. A file
+// grant root is not a target path.
 func commandProposal(raw json.RawMessage, digest string) (wire.ActionProposal, bool) {
 	var p struct {
 		Command       string            `json:"command"`
@@ -1155,11 +1180,10 @@ func commandProposal(raw json.RawMessage, digest string) (wire.ActionProposal, b
 		Approval      *string           `json:"approvalId"`
 		Network       *json.RawMessage  `json:"networkApprovalContext"`
 		Additional    *json.RawMessage  `json:"additionalPermissions"`
-		ExecPolicy    *json.RawMessage  `json:"proposedExecpolicyAmendment"`
 		NetworkPolicy []json.RawMessage `json:"proposedNetworkPolicyAmendments"`
 	}
 	if json.Unmarshal(raw, &p) != nil || (p.Kind != "" && p.Kind != "command") ||
-		p.Approval != nil || p.Network != nil || p.Additional != nil || p.ExecPolicy != nil || len(p.NetworkPolicy) != 0 {
+		p.Approval != nil || p.Network != nil || p.Additional != nil || len(p.NetworkPolicy) != 0 {
 		return wire.ActionProposal{}, false
 	}
 	proposal := wire.ActionProposal{Action: "process.exec", Command: p.Command, CWD: p.CWD, EvidenceDigest: digest}
