@@ -254,3 +254,20 @@ func TestNonBlockingUserInputIsStillAQuestion(t *testing.T) {
 		t.Fatalf("native reply = %s, want none until the question is answered", got)
 	}
 }
+
+// Every thread the adapter starts or resumes turns Codex's hosted web search
+// off, so the model reads the web only through the connector gateway (#215).
+func TestThreadsStartAndResumeWithHostedWebSearchDisabled(t *testing.T) {
+	for _, questionText := range []bool{true, false} {
+		if mode := threadConfig(questionText)["web_search"]; mode != "disabled" {
+			t.Fatalf("thread config web_search = %v", mode)
+		}
+	}
+	f := setup(t)
+	if _, err := f.adapter.Send(context.Background(), startRequest(validStart)); err != nil {
+		t.Fatal(err)
+	}
+	if params := string(f.native.last("thread/start")); !strings.Contains(params, `"web_search":"disabled"`) {
+		t.Fatalf("thread/start params = %s", params)
+	}
+}

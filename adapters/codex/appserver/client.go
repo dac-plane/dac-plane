@@ -92,6 +92,9 @@ func Start(ctx context.Context, config Config) (*Client, error) {
 		"-c", `model_providers.` + config.Provider + `.base_url=` + strconv.Quote(config.BaseURL),
 		"-c", `model_providers.` + config.Provider + `.env_key=` + strconv.Quote(config.APIKeyEnv),
 		"-c", `model_providers.` + config.Provider + `.wire_api="responses"`,
+		// Codex resolves an unset web_search to "cached" and can offer the model
+		// a hosted search tool whose results no dac-plane boundary sees.
+		"-c", `web_search="disabled"`,
 	}
 	if config.RemoteOnly {
 		args = append(args, "-c", `shell_environment_policy.inherit="core"`)
