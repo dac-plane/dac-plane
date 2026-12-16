@@ -12,8 +12,7 @@
 The connector gateway decides each call from the action class, the connection grant and the tenant policy
 ([ADR-0022](0022-govern-connectors-at-a-control-plane-gateway.md)). It does not consider what the model read before it
 proposed the call. A connector result, a fetched page or an issue body can carry text that leads the model to a call
-the task owner did not intend. A label the runtime puts on a call would not help, because the runtime is the party
-that text influences.
+the task owner did not intend.
 
 The enforcement boundary review ([#213](https://github.com/dac-plane/dac-plane/issues/213)) found sources the gateway
 does not see. The pinned Codex can offer the model a hosted web search
@@ -21,141 +20,170 @@ does not see. The pinned Codex can offer the model a hosted web search
 configured ([#216](https://github.com/dac-plane/dac-plane/issues/216)). Nothing in the reference deployment confines
 the runtime host's egress ([#220](https://github.com/dac-plane/dac-plane/issues/220)).
 
-Three limits shape what the gateway can know:
+Four limits shape what dac-plane can know:
 
-- It sees the results it returns to an attempt. It does not see what the agent reads inside the sandbox: files,
-  command output, a cloned repository, or a page fetched from there.
-- The brief is input too. An owner can paste an issue or an email into an objective, and a surface can build briefs
-  from third-party content without saying so.
-- If every source the gateway cannot see makes an attempt untrusted, nearly every attempt is untrusted. Every
-  effectful call would then ask for approval, people would approve without reading, and the policy would protect
-  nothing.
+- **The gateway does not see the sandbox.** It sees the results it returns to an attempt. It does not see what the
+  agent reads inside the sandbox: files, command output, a cloned repository, or a page fetched from there.
+- **The brief is input too.** dac-plane stores the brief, but it cannot establish who wrote its content. An owner can
+  paste an issue or an email into an objective, and a surface can build briefs from third-party content.
+- **Only dac-plane can vouch.** The runtime is the party the content influences. A connector, a surface or a submitter
+  is not accountable for the tenant's policy. A label from any of them cannot make content trusted.
+- **Approval fatigue.** If every source dac-plane cannot see forced an approval, nearly every effectful call would ask
+  for one. People would approve without reading, and the policy would protect nothing.
 
-So the model has to be deterministic, anchored in what dac-plane itself records, honest about what it cannot see, and
-narrow enough that an approval it raises is worth reading.
+So the model must meet five conditions:
+
+- It is deterministic and established by dac-plane.
+- It is explicit about what dac-plane cannot see.
+- It can only keep or tighten a decision.
+- It enforces only where a tenant chose to.
+- It is narrow enough that an approval it raises is worth reading.
 
 ## Decision
 
-**Provenance is exposure, recorded by dac-plane per attempt.** An attempt's exposure is the set of untrusted sources
-whose content dac-plane knows reached the attempt. dac-plane records it from its own observations and from
-configuration it can verify. Nothing the runtime says during a turn adds to it or removes from it. Exposure says
-"could have been influenced"; it never claims "was influenced". It only grows within an attempt.
+**Provenance is what dac-plane records about the sources that reached an attempt.** dac-plane writes an attempt's
+exposure itself, from content it delivered and from configuration it holds. No other party can remove an entry or mark
+a source trusted. That covers the runtime, a connector adapter, and the principal or surface that submitted the task.
+Another party can only add an entry, and an entry can only tighten a decision.
 
-**Three kinds of source count, each with its own trust anchor.**
+**Exposure has two levels, kept apart.**
 
-| Source | Recorded when | Trust anchor |
-|---|---|---|
-| A connector result that can carry third-party content | The gateway returns the result, in the transaction that records the call's outcome | The gateway's own call record |
-| An unmediated source: a channel into the runtime that dac-plane does not see | The attempt starts, from the runtime's and the environment's declared configuration | Capabilities negotiated by the adapter binary at connection time, and the deployment |
-| A brief or workspace that the submitter declares carries third-party content | The task is submitted | The authenticated principal that submitted it |
+- **Observed**: dac-plane delivered content to the attempt whose author it cannot establish as trusted. It is
+  evidence dac-plane holds.
+  - A connector result is recorded by the gateway, in the transaction that records the call's outcome, before the
+    result is returned. Every connector result is observed exposure unless tenant policy names its connection and tool
+    as a trusted source.
+  - A brief whose submitter declares that it carries third-party content is observed exposure. The declaration can
+    only add exposure; leaving it out establishes nothing.
+  - So is recovery context carried from an earlier attempt that had observed exposure.
+- **Unknown**: a channel into the attempt that dac-plane cannot see, so it cannot say what came through. It is the
+  absence of evidence, recorded per channel, so that audit states what dac-plane could not see instead of implying it
+  saw nothing.
+  - The brief's authorship. A brief without the declaration is unknown, never trusted.
+  - Sandbox reads. The gateway never sees them, in any configuration.
+  - Each of these, unless dac-plane can show it closed: hosted model tools such as web search (#215), local command
+    execution on the runtime host (#216), the runtime host's egress (#220), and the environment's network access.
 
-The gateway commits a result's exposure before it returns the result. A call the model makes after reading the result
-is therefore decided against it, whatever the timing.
+No attempt is reported as trusted. Because the brief's authorship and sandbox reads are always unknown, every attempt
+carries unknown exposure today, and the records say so. Exposure only grows within an attempt. A new attempt starts
+with its own channels only, except that recovery context or results carried into it bring their exposure with them.
+Sub-agents inside one attempt share its exposure.
 
-**A connector declares which tools return third-party content.** The connector catalogue already carries `read_only`
-per tool. It gains `external_content`: the tool's results can carry text written by someone other than the
-connection's owner. An issue body, a comment, an email and a web page qualify. The owner's own repository list does
-not. A tool that omits the flag counts as external. The connection's owner can mark a tool or a connection as
-`owner_content`, for example an internal wiki that only their team writes, and that choice is recorded with who made
-it. The trust anchor is the connector adapter, which the operator deploys and which holds the connection's
-credential. It is not the runtime.
+**A channel is recorded as closed only by dac-plane's configuration together with the adapter.** The operator's
+dac-plane configuration must state the channel closed, and the adapter serving the attempt must have negotiated the
+matching capability:
 
-**What "mediated" covers.** An attempt has no unmediated source only when dac-plane can see, from configuration it
-checks, that every channel into the runtime passes through the gateway or the owner. All of the following must hold:
+- `sources.mediated` for a runtime whose hosted model tools are off and whose commands run in an environment;
+- `network.none` for an environment without network access.
 
-- The runtime adapter negotiated `sources.mediated`. The Codex adapter offers it only when hosted model tools such as
-  web search are turned off (#215) and commands run in an environment, not on the adapter host (#216).
-- The environment provider negotiated `network.none`: the sandbox cannot fetch content. E2B's sandbox without internet
-  access ([ADR-0016](0016-run-agent-commands-inside-the-environment.md)) qualifies.
-- The deployment declares the runtime host's egress confined to the model provider and dac-plane (#220). Until
-  qualification can probe this, it is an operator declaration in configuration, and the audit says so.
+Neither alone is enough. When a qualification probes the channel, its result is recorded with it. Closing a channel
+only removes that channel from the unknown list; it never removes the brief or sandbox reads.
 
-Any missing condition records an unmediated source of that kind when the attempt starts. A runtime the gateway cannot
-vouch for is treated as exposed from its first call. The policy below decides what that costs. This is the honest
-answer to "the gateway does not see the sandbox": it does not try to. A sandbox that cannot fetch content can only
-hold what the owner or a mediated tool put there.
+**Exposure rules can only keep or tighten a decision.** The existing checks run first and unchanged: tenant isolation,
+the connection owner, the grant, its tools and ceiling, the tenant policy and revocation. They produce `always`, `ask`
+or `never`. Then an exposure rule may lower that result and can never raise it. A tenant sets two rules per action
+class:
 
-**The brief and the workspace are the owner's.** dac-plane treats the content an authenticated principal submits, and
-the environment it chooses, as that principal's instructions. The owner answers for them, as they answer for the task.
-A surface or orchestrator that builds a brief or a workspace from third-party content sets `external_content` on the
-submission. A task created through the A2A surface from another agent's message sets it by default. dac-plane cannot
-detect pasted content, and it does not classify text with a model. The declaration is the anchor, and its absence is
-recorded as the submitter's attestation.
+- `on_observed`: `monitor`, `ask` or `deny`.
+- `on_unknown`: `monitor`, `ask` or `deny`, optionally limited to listed channels.
 
-**Tenant rules can only lower a decision, and only for effectful calls.** A tenant policy rule `on_exposure` applies
-per action class, with one of three values:
+**Monitoring is separate from enforcement.** `monitor` changes no decision. It records in the call's audit the exposure
+the decision read, and what `ask` or `deny` would have decided. `ask` turns an `always` into an approval. `deny`
+refuses the call with a new denial reason, `exposed`. Only `ask` and `deny` enforce. Both rules default to `monitor`,
+so adopting this decision changes no call until a tenant opts in, one action class at a time.
 
-- `record`: decide as today and record the exposure in the call's audit. This is the default.
-- `ask`: an `always` decision becomes `ask`.
-- `never`: the call is refused with a new denial reason, `exposed`.
+**A rule applies to every effectful call, and a read needs two parties to agree.** An exposure rule applies to every
+connector call of its action class except a read. A call counts as a read only when its connector declares the tool
+`read_only` and the tenant policy also lists the action class as a read. Either one alone is not enough, and a tool
+that is not listed counts as effectful. The connector's flag is a hint shown to whoever edits the policy; on its own it
+never exempts a call.
 
-The rule applies after the grant and the tenant ceiling, under the same locks, and only to tools whose `read_only` is
-false. A read never escalates. A rule can narrow itself to exposure from a given connection, from connector results
-only, or from unmediated sources only. It can never raise a `never` or an `ask`.
+**Approval fatigue is limited by narrow, deterministic rules, not by trusting content.**
 
-`record` as the default means turning this on changes no behaviour. A tenant first sees, in audit, how often its
-attempts are exposed and by what, then moves the action classes that matter to `ask` or `never`. That is the main
-defence against approval fatigue: the escalation lands only where a tenant chose to put it, on writes, after
-measuring.
+- Rules are per action class. A tenant can enforce on the few effectful actions that matter, such as sending mail,
+  merging or creating issues, and monitor the rest.
+- Observed exposure is a narrow signal backed by evidence. Enforcing on it asks for approval only after the attempt has
+  read untrusted content through the gateway.
+- Unknown exposure is nearly universal. For an action class, enforcing on it without a channel filter means asking on
+  every call of that class, and the decision says so rather than hiding it. A channel filter limits enforcement to the
+  channels a tenant considers dangerous, such as host egress.
+- Monitoring first shows a tenant, from its own audit, how many approvals each rule would add before it enforces.
+- An approval raised by an exposure rule lists its reasons: each observed source's connection, tool and operation,
+  and each unknown channel, with no result content. The allow-once grant stays bound to the call's input digest.
 
-**An approval says why it was raised.** When exposure turns a call into `ask`, the attention request's connector-call
-proposal also lists the exposure: each source's kind, connection and tool, and the operation that returned it, with no
-result bytes. The responder sees that the call to `create_issue` follows a `get_issue` on a public repository, rather
-than an unexplained prompt. The allow-once grant stays bound to the call's input digest, as before.
+**Trusted sources are tenant policy, and nothing else.** Only the tenant policy can name a connection and tool whose
+results do not count as observed exposure, for example an internal wiki written only by the tenant's staff. It is
+edited by the principals allowed to edit tenant policy today. The policy records who named the source and when, under
+its policy generation. A submitter, a connection owner acting as one, a connector and a runtime cannot. A trusted
+source only stops that source from tightening a decision. It never loosens the decision below what the existing checks
+produced.
 
-**Records and audit.** A new append-only `attempt_exposure` table holds one row per source: tenant, attempt, sequence,
-kind, connection and tool or configuration item, the operation, a digest of the result, and the time. Each connector
-decision records the exposure sequence it read, the `on_exposure` rule, and the policy generation. Given those, the
-decision can be recomputed exactly. Public events carry the kinds and counts, never result content.
+**Tenant isolation and the existing rules are unchanged.** Exposure rows, rules and trusted sources belong to one
+tenant, and a source in one tenant never reaches a decision in another. Exposure rules run after every existing check,
+under the same locks and in the same transaction, and they add no path that issues a grant.
 
-**Exposure carries to the next attempt only through what is carried.** A new attempt starts unexposed, except that a
-harness migration or rework that hands it the earlier attempt's recovery context or results also hands it that
-attempt's exposure. Sub-agents inside one attempt share the attempt's exposure.
+**Records and audit.** A new append-only `attempt_exposure` table holds one row per source. A row records:
+
+- the tenant, the attempt and a sequence number;
+- the level and its kind: a connector result, the brief, recovery context, or the channel;
+- the connection and tool, or the configuration item;
+- the operation, a digest of the result, and the time.
+
+Each connector decision records the exposure sequence it read, the rule and its mode, the policy generation, and the
+outcome both with and without the rule. Given those, the decision can be recomputed. Public events carry levels, kinds
+and counts, never result content.
 
 ## Limits
 
-- Exposure is an upper bound. It cannot tell whether the content influenced the call, and the model transforms text,
-  so following bytes from a result into a later call's input is not deterministic and is not attempted.
-- Owner content is trusted by attestation. An owner who pastes hostile text into a brief without the flag gets no
-  protection from this policy.
-- The sandbox is covered only by configuration. An environment that can reach the network makes every attempt
-  exposed, and this ADR does not change that.
-- The runtime host's egress is an operator declaration until a deployment can enforce and probe it (#220).
-- A connector adapter that misreports `external_content` or `read_only` defeats the policy for its tools. Connector
-  adapters are trusted components, as they already hold credentials.
+- Exposure is an upper bound. It cannot tell whether content influenced a call. The model transforms text, so following
+  bytes from a result into a later call's input is not deterministic and is not attempted.
+- Unknown exposure is nearly universal, because dac-plane cannot see sandbox reads or who wrote a brief. This decision
+  records that limit; it does not remove it.
+- A submitter's declaration only adds exposure. A brief carrying hostile text without the declaration still counts as
+  unknown exposure, never as trusted.
+- The runtime host's egress is recorded as closed only on operator configuration until #220 makes it enforceable and
+  probeable.
+- A tenant-named trusted source is trusted by the tenant's choice. dac-plane records the choice; it cannot check the
+  content.
+- A connector that misreports `read_only` matters only where the tenant has also listed the action class as a read.
 
 ## Alternatives considered
 
-- **Every source the gateway cannot see makes the attempt untrusted, and an untrusted attempt asks for every call:**
-  rejected. On the reference stack almost every attempt would qualify, and approvals nobody reads protect nothing.
-- **Classify content with a model:** rejected by #214. A classifier is not deterministic, it can be attacked with the
-  same text it judges, and its decision cannot be recomputed for audit.
-- **Let the runtime label its own inputs:** rejected. The runtime is the party being influenced. A capability the
-  adapter binary negotiates at connection time is different, because no turn's content can change it.
+- **Treat every channel dac-plane cannot see as untrusted, and ask for every effectful call:** rejected as the default,
+  kept as a choice. A tenant gets it by setting `on_unknown` to `ask` for the action classes it wants.
+- **Let the submitter, a connector or the runtime vouch for content:** rejected. None of them is dac-plane. The runtime
+  is the party being influenced, and the others are not accountable for the tenant's policy. A submitter's declaration
+  can only add exposure.
+- **Trust content the owner provides:** rejected. An owner can paste third-party text without knowing it carries
+  instructions.
+- **Exempt reads on the connector's `read_only` flag alone:** rejected. The connector does not decide the tenant's
+  policy, and one misreported flag would open a write path.
+- **Classify content with a model:** rejected by #214. A classifier is not deterministic, can be attacked with the text
+  it judges, and its decision cannot be recomputed for audit.
 - **Taint tracking from result bytes to call inputs:** rejected as the decision rule. A paraphrase defeats it, and an
-  exact match would mostly flag harmless calls. It could still be recorded as evidence later.
-- **Escalate reads as well as writes:** rejected. A read after exposure leaks only to the model, and the next effectful
-  call is still decided. Escalating reads would double the prompts for little.
-- **Clear exposure when a person approves a call:** rejected. An approval covers one call. The model's context keeps
-  the content for the rest of the attempt.
+  exact match would mostly flag harmless calls.
+- **Clear exposure when a person approves a call:** rejected. An approval covers one call; the model keeps the content
+  in its context for the rest of the attempt.
 
 ## Consequences
 
-- The connector catalogue gains `external_content`. The schema gains `attempt_exposure` and new fields on the
-  connector decision records. The tenant policy gains `on_exposure`. Under
+- The schema gains `attempt_exposure` and new fields on the connector decision records. Tenant policy gains the
+  exposure rules, the read list and trusted sources. Under
   [ADR-0011](0011-roll-compatible-binaries-before-schema-migrations.md), a binary ahead of its migration decides as today
   and records nothing.
-- The adapter kit gains `sources.mediated` for runtimes and `network.none` for environments in a minor version. An
-  adapter on an earlier kit is treated as unmediated.
-- The Codex adapter's offer of `sources.mediated` depends on #215 and #216, so those land first.
-- The Surface API's connector-call proposal gains the exposure list, and task submission gains `external_content`.
-  Both are additions, so the API stays v1.
+- The adapter kit gains `sources.mediated` for runtimes and `network.none` for environments in a minor version. For an
+  adapter on an earlier kit, those channels stay unknown.
+- The Codex adapter can offer `sources.mediated` only after #215 and #216.
+- The Surface API's connector-call proposal gains the exposure reasons. Task submission gains an optional
+  `external_content` flag, which can only add exposure. Both are additions, so the API stays v1.
+- Both rules default to `monitor`, so adopting this decision changes no call.
 
 ## Follow-up issues, once accepted
 
-1. Record exposure at the gateway, and add the `attempt_exposure` table and the decision fields.
-2. Add `external_content` to the connector catalogue and set it for the GitHub connector's tools.
-3. Add the `sources.mediated` and `network.none` capabilities, and have Codex and E2B offer them.
-4. Add the `on_exposure` tenant rule, with `record` as the default and the `exposed` denial reason.
-5. Show exposure on connector approvals, through the Surface API and A2A.
-6. Add `external_content` to task submission, defaulting to true for tasks created through A2A.
+1. Record exposure at the gateway and at attempt start: the `attempt_exposure` table, the decision fields, and monitor
+   mode.
+2. Add the exposure rules to tenant policy, with the read list, trusted sources and the `exposed` denial reason.
+3. Add the `sources.mediated` and `network.none` capabilities and the operator configuration for closed channels, and
+   have Codex and E2B offer them.
+4. Show exposure reasons on connector approvals, through the Surface API and A2A.
+5. Add the optional `external_content` flag to task submission, and carry exposure with recovery context.
