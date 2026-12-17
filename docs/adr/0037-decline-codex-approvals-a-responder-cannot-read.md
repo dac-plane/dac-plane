@@ -63,24 +63,12 @@ log. Neither carries the command or the callback.
 No tenant setting turns approval of these callbacks back on. Showing them would need a proposal that names the
 requested permissions, network target or every path exactly. That is a contract change, and it needs its own decision.
 
-## Not decided here
+## Decided separately
 
-[#217](https://github.com/dac-plane/dac-plane/issues/217) also suggests that the Surface API refuse `approve_once` on a
-request that has no proposal. This decision leaves that open, because it would change rules other runtimes rely on:
-
-- [ADR-0033](0033-confirm-runtime-approvals-over-a2a.md) lets a responder make any supported decision through the
-  Surface API on a request without a readable proposal.
-- The adapter guide tells an adapter to send the digest-only form when it cannot describe an effect.
-
-A refusal for every runtime is not possible yet. Governed actions under
-[ADR-0003](0003-provider-contract-semantics.md) raise digest-only approvals by design: the approval binds the exact
-input digest and a scope, and the action is not a command or a path, so `wire.ActionProposal` cannot show it. Refusing
-every approval without a proposal fails the governed action integration tests that
-[ADR-0006](0006-sql-outbox-durability-decision.md) cites as evidence. The refusal needs a proposal form that can show
-a governed action first. That is tracked in [#227](https://github.com/dac-plane/dac-plane/issues/227). Until then, the
-Surface API and the A2A gateway accept the decisions they accept today. A digest-only request from another runtime can
-still be approved through the Surface API. A Codex request never has that form, because the adapter declines it
-instead.
+[#217](https://github.com/dac-plane/dac-plane/issues/217) also asks that the Surface API refuse `approve_once` on a
+request that has no proposal. That changes rules other runtimes rely on, including governed actions, which raise
+digest-only approvals. [ADR-0038](0038-approve-runtime-actions-only-with-a-readable-proposal.md) decides it: a proposal
+can show any action's exact input, and the Surface API refuses an approval without a matching proposal.
 
 ## Consequences
 

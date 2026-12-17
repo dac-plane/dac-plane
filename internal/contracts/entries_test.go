@@ -60,9 +60,14 @@ func TestContractConformanceActionProposal(t *testing.T) {
 	digest := string(identity.DigestOf([]byte("provider input")))
 	command := wire.ActionProposal{Action: "process.exec", Command: "printf '<ok>'", CWD: "/workspace", EvidenceDigest: digest}
 	write := wire.ActionProposal{Action: "fs.write", Path: "/workspace/result.txt", EvidenceDigest: digest}
+	governedInput := `{"resource":"screen","value":"safe"}`
+	governed := wire.ActionProposal{Action: "resource.mutate", Input: governedInput, EvidenceDigest: string(identity.DigestOf([]byte(governedInput)))}
+	if governed.Digest() != governed.EvidenceDigest {
+		t.Fatalf("input proposal digest = %s, want the digest of its input", governed.Digest())
+	}
 	proposal := schematest.GoContract[wire.ActionProposal](filepath.Join(schemaDir, "action-proposal.schema.json"))
 	effect := schematest.GoContract[ActionEffect](filepath.Join(schemaDir, "entry-tool-effect.schema.json"))
-	for _, value := range []wire.ActionProposal{command, write} {
+	for _, value := range []wire.ActionProposal{command, write, governed} {
 		for _, f := range []fixture{
 			{proposal, schematest.Marshal(t, value)},
 			{effect, schematest.Marshal(t, ActionEffect{NativeRef: "effect-1", Proposal: value})},
@@ -80,6 +85,11 @@ func TestContractConformanceActionProposal(t *testing.T) {
 		{Action: "process.exec", Command: command.Command, EvidenceDigest: digest},
 		{Action: "fs.write", Path: "\x00", EvidenceDigest: digest},
 		{Action: "fs.write", Path: write.Path, EvidenceDigest: "sha256:short"},
+		{Action: "process.exec", Command: command.Command, CWD: command.CWD, Input: governedInput, EvidenceDigest: digest},
+		{Action: "fs.write", Path: write.Path, Input: governedInput, EvidenceDigest: digest},
+		{Action: "resource.mutate", EvidenceDigest: digest},
+		{Action: "resource.mutate", Input: governedInput, Path: write.Path, EvidenceDigest: governed.EvidenceDigest},
+		{Action: "Resource.Mutate", Input: governedInput, EvidenceDigest: governed.EvidenceDigest},
 	} {
 		data := schematest.Marshal(t, invalid)
 		if err := proposal.GoAccept(data); err == nil {
@@ -87,6 +97,16 @@ func TestContractConformanceActionProposal(t *testing.T) {
 		}
 		if err := schematest.Accepts(t, schematest.Compile(t, proposal.Schema), data); err == nil {
 			t.Errorf("schema accepted %s", data)
+		}
+	}
+	// The schema cannot recompute a digest or parse JSON text, so only Go
+	// refuses an input that does not match its digest or is not JSON.
+	for _, invalid := range []wire.ActionProposal{
+		{Action: "resource.mutate", Input: governedInput, EvidenceDigest: digest},
+		{Action: "resource.mutate", Input: "not json", EvidenceDigest: string(identity.DigestOf([]byte("not json")))},
+	} {
+		if err := proposal.GoAccept(schematest.Marshal(t, invalid)); err == nil {
+			t.Errorf("Go accepted %+v", invalid)
 		}
 	}
 }
