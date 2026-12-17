@@ -98,9 +98,10 @@ same task and context IDs and a new stable message ID:
 | `review` | `revisionId`, `taskVersion`, `decision` set to `accept` or `reject` |
 | `approval` | `attentionId`, `attentionVersion`, `decision` set to `deny` or `approve_once`, and the confirmation fields below |
 
-For a runtime proposal, `proposal` shows the exact command and working directory or the exact file
-path. Show those fields and `scope` to the responder. Echo the proposal's `actionDigest` and
-`scope` object (its `class` and any `target`) on either decision. Read the task again if the
+For a runtime proposal, `proposal` shows the exact command and working directory, the exact file
+path, or for any other action its exact `input` as JSON text. Show those fields and `scope` to the
+responder. Echo the proposal's `actionDigest` and `scope` object (its `class` and any `target`) on
+either decision. Read the task again if the
 version or confirmation is rejected. The responder sees the proposal. A tenant reader may see the
 task waiting for input without the proposal.
 If the reply's response is lost, resend it with the same message ID and confirmation fields.

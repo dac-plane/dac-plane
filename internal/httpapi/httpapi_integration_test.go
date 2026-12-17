@@ -21,6 +21,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	_ "github.com/jackc/pgx/v5/stdlib"
 
+	"github.com/dac-plane/dac-plane/adapterkit/wire"
 	"github.com/dac-plane/dac-plane/internal/application"
 	"github.com/dac-plane/dac-plane/internal/authn"
 	"github.com/dac-plane/dac-plane/internal/contracts"
@@ -597,6 +598,9 @@ func TestSurfaceAuthorityRevocationThroughHTTP(t *testing.T) {
 			Action: "resource.mutate", ActionDigest: identity.DigestOf(input),
 			Scope: identity.Scope{Class: identity.ScopeSubject, Target: "screen"}, ExpiresAt: s.at.Add(time.Hour),
 		}),
+		row(3, contracts.EntryToolEffect, contracts.ActionEffect{NativeRef: "authority-approval", Proposal: wire.ActionProposal{
+			Action: "resource.mutate", Input: string(input), EvidenceDigest: string(identity.DigestOf(input)),
+		}}),
 	)
 	attention := decodeInto[httpapi.AttentionListBody](t, s.do(t, call{method: "GET", path: "/attention", as: "owner"}), http.StatusOK).Attention
 	if len(attention) != 1 {

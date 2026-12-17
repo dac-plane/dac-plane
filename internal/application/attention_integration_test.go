@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/dac-plane/dac-plane/adapterkit/wire"
 	"github.com/dac-plane/dac-plane/internal/application"
 	"github.com/dac-plane/dac-plane/internal/contracts"
 	"github.com/dac-plane/dac-plane/internal/identity"
@@ -39,7 +40,7 @@ func question(ref string, expires time.Time) contracts.AttentionRequested {
 func approval(ref string, expires time.Time) contracts.AttentionRequested {
 	return contracts.AttentionRequested{
 		NativeRef: ref, Kind: lifecycle.AttentionActionApproval,
-		Action: "message.send", ActionDigest: identity.DigestOf([]byte("send this")), ExpiresAt: expires,
+		Action: "message.send", ActionDigest: identity.DigestOf(approvalInput), ExpiresAt: expires,
 		Scope: identity.Scope{Class: identity.ScopeSubject, Target: "recipient"},
 	}
 }
@@ -53,6 +54,23 @@ func (f *fixture) ingestNow(t *testing.T, event contracts.Event) application.Ing
 		t.Fatalf("Ingest() error = %v", err)
 	}
 	return result
+}
+
+// approvalInput is the exact input approval() binds; propose shows it.
+var approvalInput = []byte(`{"message":"send this"}`)
+
+// propose stores the input proposal that shows an approval's exact input, as
+// a tool.effect would, so a responder may approve it (ADR-0037).
+func (f *fixture) propose(t *testing.T, ref string, input []byte) {
+	t.Helper()
+	native, err := store.GetAttentionNative(f.ctx, f.pool, f.tenant, f.provider, ref)
+	if err != nil {
+		t.Fatalf("GetAttentionNative() error = %v", err)
+	}
+	proposal := wire.ActionProposal{Action: string(native.ActionClass), Input: string(input), EvidenceDigest: string(identity.DigestOf(input))}
+	f.seed(t, func(u *store.UnitOfWork) error {
+		return store.InsertActionProposal(f.ctx, u, f.tenant, native.Attention, proposal)
+	})
 }
 
 // raise ingests one attention.requested observation on the submission's stream.
@@ -392,6 +410,7 @@ func TestDecisionDenyRecordsAndDelivers(t *testing.T) {
 	f := newFixture(t, lifecycle.HarnessLive)
 	s, rt := f.executing(t, "n-1")
 	f.raise(t, rt, s, 2, approval("a-1", f.at.Add(time.Hour)))
+	f.propose(t, "a-1", approvalInput)
 	request := f.attention(t, s)
 
 	view := f.decide(t, f.decideCommand("d-1", request, lifecycle.DecisionDeny))
@@ -471,6 +490,40 @@ func TestDecisionAnswerCarriesDigest(t *testing.T) {
 	}
 }
 
+// An approval binds a runtime action only when a stored proposal shows it:
+// without one, or with one for another input, approve_once and
+// approve_standing are refused and deny still decides (ADR-0037).
+func TestDecisionApprovalRequiresReadableProposal(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, lifecycle.HarnessLive)
+	f.seedSendPolicy(t)
+	refused := func(t *testing.T, request lifecycle.AttentionRequest, nonce string) {
+		t.Helper()
+		for _, kind := range []lifecycle.DecisionKind{lifecycle.DecisionApproveOnce, lifecycle.DecisionApproveStanding} {
+			_, err := application.Decide(f.ctx, f.pool, f.decideCommand(nonce+"-"+string(kind), request, kind))
+			var refusal *lifecycle.TransitionError
+			if !errors.As(err, &refusal) || refusal.Code != lifecycle.RejectDecisionNotAllowed {
+				t.Fatalf("%s without a matching proposal: err = %v, want %s", kind, err, lifecycle.RejectDecisionNotAllowed)
+			}
+		}
+	}
+
+	s, rt := f.executing(t, "no-proposal")
+	f.raise(t, rt, s, 2, approval("a-1", f.at.Add(time.Hour)))
+	request := f.attention(t, s)
+	refused(t, request, "bare")
+
+	f.propose(t, "a-1", []byte(`{"message":"something else"}`))
+	refused(t, request, "other")
+
+	if n := f.count(t, "authority_grant", "true"); n != 0 {
+		t.Fatalf("grants = %d, want 0", n)
+	}
+	if view := f.decide(t, f.decideCommand("deny", request, lifecycle.DecisionDeny)); view.State != string(lifecycle.AttentionDecided) {
+		t.Fatalf("deny = %+v, want a decided request", view)
+	}
+}
+
 func TestDecisionApproveOnceIssuesAllowOnceGrant(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t, lifecycle.HarnessLive)
@@ -487,6 +540,7 @@ func TestDecisionApproveOnceIssuesAllowOnceGrant(t *testing.T) {
 	})
 	s, rt := f.executing(t, "n-1")
 	f.raise(t, rt, s, 2, approval("a-1", f.at.Add(time.Hour)))
+	f.propose(t, "a-1", approvalInput)
 	request := f.attention(t, s)
 
 	view := f.decide(t, f.decideCommand("d-1", request, lifecycle.DecisionApproveOnce))
@@ -506,7 +560,7 @@ func TestDecisionApproveOnceIssuesAllowOnceGrant(t *testing.T) {
 		t.Fatalf("grant = %s/%s, want allow_once message.send", grant.Mode, grant.Action)
 	case grant.Attempt != s.Attempt.ID || grant.Provider != f.provider || grant.Operation != request.Operation || grant.Operation == s.Operation.ID:
 		t.Fatalf("grant = %+v, want the request's attempt, provider and operation", grant)
-	case grant.InputDigest != identity.DigestOf([]byte("send this")) || grant.GrantedBy != f.principal:
+	case grant.InputDigest != identity.DigestOf(approvalInput) || grant.GrantedBy != f.principal:
 		t.Fatalf("grant = %+v, want the observed digest and the approver", grant)
 	case grant.PolicyGeneration != 1 || !grant.ExpiresAt.Equal(f.at.Add(time.Hour)):
 		t.Fatalf("grant = generation %d expires %s, want generation 1 and the request's expiry", grant.PolicyGeneration, grant.ExpiresAt)

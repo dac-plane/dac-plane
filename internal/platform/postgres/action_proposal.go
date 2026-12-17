@@ -61,3 +61,13 @@ func GetActionProposal(ctx context.Context, q Querier, tenant ids.TenantID, atte
 	}
 	return proposal, proposal.Validate()
 }
+
+// ActionProposalsMigrated reports whether the schema stores action proposals.
+// Before it does, no request can have one (ADR-0011).
+func ActionProposalsMigrated(ctx context.Context, q Querier) (bool, error) {
+	version, err := SchemaVersion(ctx, q)
+	if err != nil {
+		return false, err
+	}
+	return version >= actionProposalSchemaVersion, nil
+}

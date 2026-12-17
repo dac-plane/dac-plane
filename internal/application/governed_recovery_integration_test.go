@@ -422,6 +422,7 @@ func TestGovernedActionDowngradePreservesPendingApproval(t *testing.T) {
 	s, rt := f.executing(t, "pending-scope")
 	scope := identity.Scope{Class: identity.ScopeSubject, Target: "screen"}
 	f.raise(t, rt, s, 2, contracts.AttentionRequested{NativeRef: "pending-scope", Kind: lifecycle.AttentionActionApproval, Action: "resource.mutate", ActionDigest: identity.DigestOf([]byte(`{"resource":"screen","value":1}`)), Scope: scope, ExpiresAt: f.at.Add(time.Hour)})
+	f.propose(t, "pending-scope", []byte(`{"resource":"screen","value":1}`))
 	request := f.attention(t, s)
 	db, err := sql.Open("pgx", f.pool.Config().ConnConfig.ConnString())
 	if err != nil {

@@ -42,6 +42,7 @@ func newGovernedFixture(t *testing.T, standing bool) *governedFixture {
 	resource := simulator.NewResource("screen")
 	input := json.RawMessage(`{"resource":"screen","value":"safe"}`)
 	f.raise(t, rt, s, 2, contracts.AttentionRequested{NativeRef: "action-1", Kind: lifecycle.AttentionActionApproval, Action: "resource.mutate", ActionDigest: identity.DigestOf(input), Scope: identity.Scope{Class: identity.ScopeSubject, Target: "screen"}, ExpiresAt: f.at.Add(time.Hour)})
+	f.propose(t, "action-1", input)
 	request := f.attention(t, s)
 	kind := lifecycle.DecisionApproveOnce
 	if standing {
@@ -709,6 +710,7 @@ func TestGovernedActionScopedNeverBlocksIssuance(t *testing.T) {
 	})
 	s, rt := f.executing(t, "never")
 	f.raise(t, rt, s, 2, contracts.AttentionRequested{NativeRef: "never-1", Kind: lifecycle.AttentionActionApproval, Action: "resource.mutate", ActionDigest: identity.DigestOf([]byte(`{"resource":"screen","value":1}`)), Scope: identity.Scope{Class: identity.ScopeSubject, Target: "screen"}, ExpiresAt: f.at.Add(time.Hour)})
+	f.propose(t, "never-1", []byte(`{"resource":"screen","value":1}`))
 	request := f.attention(t, s)
 	if _, err := application.Decide(f.ctx, f.pool, f.decideCommand("never", request, lifecycle.DecisionApproveOnce)); !errors.Is(err, identity.DenialByPolicy) {
 		t.Fatalf("never approval=%v", err)
