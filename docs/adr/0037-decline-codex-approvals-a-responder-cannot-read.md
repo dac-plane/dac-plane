@@ -78,8 +78,9 @@ input digest and a scope, and the action is not a command or a path, so `wire.Ac
 every approval without a proposal fails the governed action integration tests that
 [ADR-0006](0006-sql-outbox-durability-decision.md) cites as evidence. The refusal needs a proposal form that can show
 a governed action first. That is tracked in [#227](https://github.com/dac-plane/dac-plane/issues/227). Until then, the
-Surface API and the A2A gateway accept the decisions they accept today. A digest-only request from another runtime can still be approved through the Surface
-API. A Codex request never has that form, because the adapter declines it instead.
+Surface API and the A2A gateway accept the decisions they accept today. A digest-only request from another runtime can
+still be approved through the Surface API. A Codex request never has that form, because the adapter declines it
+instead.
 
 ## Consequences
 
