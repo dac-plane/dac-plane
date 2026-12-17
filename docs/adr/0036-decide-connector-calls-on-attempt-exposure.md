@@ -76,11 +76,12 @@ matching capability:
 - `sources.mediated` for a runtime whose hosted model tools are off and whose commands run in an environment;
 - `network.none` for an environment without network access.
 
-Neither alone is enough. When a qualification probes the channel, its result is recorded with it. The E2B adapter
-already creates sandboxes with internet access off and all outbound traffic denied, and its live qualification
-(`adapters/e2b/qualification_test.go`) fails unless an egress probe from the sandbox is blocked. So E2B can offer
-`network.none` with a probe as soon as the capability exists. Closing a channel
-only removes that channel from the unknown list; it never removes the brief or sandbox reads.
+Neither alone is enough. When a qualification probes the channel, its result is recorded with it. A capability is
+offered only when the evidence covers the environment's whole network surface. The E2B adapter creates sandboxes with
+internet access off and outbound IPv4 (`0.0.0.0/0`) denied, and its live qualification
+(`adapters/e2b/qualification_test.go`) fails unless an IPv4 HTTPS request from the sandbox is blocked. E2B rejects an
+IPv6 deny rule, so IPv6 and other protocols are not shown closed, and E2B does not offer `network.none` until they are.
+Closing a channel only removes that channel from the unknown list; it never removes the brief or sandbox reads.
 
 The runtime host's egress has no capability yet. Until #220 makes it enforceable and probeable, it stays unknown. An
 operator who states it closed is recorded as declared, not probed, and the declaration does not remove the channel from
@@ -188,25 +189,28 @@ and counts, never result content.
 - The schema gains `attempt_exposure` and new fields on the connector decision records. Tenant policy gains the
   exposure rules, the read list and, later, trusted sources. Under
   [ADR-0011](0011-roll-compatible-binaries-before-schema-migrations.md), a binary ahead of its migration decides as today
-  and records nothing.
+  and records nothing. An attempt that started before recording began is recorded with unknown exposure on a
+  `before_recording` channel, so results it received in that window never count as absent. A rule that matches unknown
+  exposure matches it; a tenant enforcing `on_observed` only can see these attempts in monitor records.
 - The adapter kit gains `sources.mediated` for runtimes and `network.none` for environments in a minor version. For an
   adapter on an earlier kit, those channels stay unknown.
 - The Codex adapter can offer `sources.mediated` only after #215 and #216. The E2B adapter can offer `network.none`
-  at once, backed by its existing egress probe.
+  only once its evidence covers IPv6 and other protocols, not only the IPv4 HTTPS probe it has today.
 - The Surface API's connector-call proposal gains the exposure reasons. Task submission gains an optional
   `external_content` flag, which can only add exposure. Both are additions, so the API stays v1.
 - Both rules default to `monitor`, so adopting this decision changes no call.
 
 ## Follow-up issues, once accepted
 
-In this order. The first stands on its own and gives the monitor data the later ones need.
+In this order. The first stands on its own and gives the monitor data the later ones need. No rule can enforce until
+exposure is carried with recovery context and approvals show their reasons.
 
-1. Record exposure at the gateway and at attempt start: the `attempt_exposure` table, the decision fields, and monitor
-   mode.
+1. Record exposure at the gateway and at attempt start, and carry it with recovery context into a restarted attempt:
+   the `attempt_exposure` table, the decision fields, the `before_recording` channel, and monitor mode.
 2. Add the exposure rules to tenant policy, with the channel filter on `on_unknown`, the read list and the `exposed`
-   denial reason.
+   denial reason, and show the exposure reasons on the approvals they raise, through the Surface API and A2A. `ask`
+   and `deny` ship together with the reasons.
 3. Add the `sources.mediated` and `network.none` capabilities and the operator configuration for closed channels, and
-   have Codex and E2B offer them.
-4. Show exposure reasons on connector approvals, through the Surface API and A2A.
-5. Add the optional `external_content` flag to task submission, and carry exposure with recovery context.
-6. Add tenant-named trusted sources, once monitor data shows which sources cause the approvals.
+   have Codex and E2B offer them once their evidence covers the channel.
+4. Add the optional `external_content` flag to task submission.
+5. Add tenant-named trusted sources, once monitor data shows which sources cause the approvals.
