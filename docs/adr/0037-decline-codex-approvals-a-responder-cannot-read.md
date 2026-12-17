@@ -72,10 +72,10 @@ request that has no proposal. This decision leaves that open, because it would c
   Surface API on a request without a readable proposal.
 - The adapter guide tells an adapter to send the digest-only form when it cannot describe an effect.
 
-The maintainers need to decide whether the Surface API should refuse that approval, and for which runtimes. Until they
-do, the Surface API and the A2A gateway accept the decisions they accept today. A digest-only request from another
-runtime can still be approved through the Surface API. A Codex request never has that form, because the adapter
-declines it instead.
+That decision is tracked in [#227](https://github.com/dac-plane/dac-plane/issues/227), which proposes a new ADR amending
+ADR-0033 so the Surface API refuses it as A2A does. Until it is decided, the Surface API and the A2A gateway accept
+the decisions they accept today. A digest-only request from another runtime can still be approved through the Surface
+API. A Codex request never has that form, because the adapter declines it instead.
 
 ## Consequences
 
