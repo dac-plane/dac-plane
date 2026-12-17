@@ -198,6 +198,7 @@ today: see the [note on decision records](../adr/README.md).
 - [ADR-0032: bind action proposals to attention requests](../adr/0032-bind-action-proposals-to-attention.md)
 - [ADR-0033: confirm runtime approvals over A2A](../adr/0033-confirm-runtime-approvals-over-a2a.md)
 - [ADR-0034: negotiate adapter question text per connection](../adr/0034-negotiate-adapter-question-text.md)
+- [ADR-0035: seal connector approvals with RFC 3161 timestamps](../adr/0035-seal-connector-approvals-with-rfc3161-timestamps.md)
 - [ADR-0037: decline Codex approvals a responder cannot read](../adr/0037-decline-codex-approvals-a-responder-cannot-read.md)
 - [Exploration ADR-0007: SQL/outbox provisionally](../../architecture-explore/docs/adr/0007-product-durability-sql-outbox.md)
 - [Exploration ADR-0010: one lifecycle owner per resource](../../architecture-explore/docs/adr/0010-one-lifecycle-owner-per-resource.md)
