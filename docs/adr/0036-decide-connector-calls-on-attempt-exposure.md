@@ -79,6 +79,10 @@ matching capability:
 Neither alone is enough. When a qualification probes the channel, its result is recorded with it. Closing a channel
 only removes that channel from the unknown list; it never removes the brief or sandbox reads.
 
+The runtime host's egress has no capability yet. Until #220 makes it enforceable and probeable, it stays unknown. An
+operator who states it closed is recorded as declared, not probed, and the declaration does not remove the channel from
+the unknown list.
+
 **Exposure rules can only keep or tighten a decision.** The existing checks run first and unchanged: tenant isolation,
 the connection owner, the grant, its tools and ceiling, the tenant policy and revocation. They produce `always`, `ask`
 or `never`. Then an exposure rule may lower that result and can never raise it. A tenant sets two rules per action
@@ -90,13 +94,17 @@ class:
 **Monitoring is separate from enforcement.** `monitor` changes no decision. It records in the call's audit the exposure
 the decision read, and what `ask` or `deny` would have decided. `ask` turns an `always` into an approval. `deny`
 refuses the call with a new denial reason, `exposed`. Only `ask` and `deny` enforce. Both rules default to `monitor`,
-so adopting this decision changes no call until a tenant opts in, one action class at a time.
+so adopting this decision changes no call until a tenant opts in, one action class at a time. The tenant policy guide
+recommends `ask` on observed exposure for action classes that send data out of the tenant, such as sending mail or
+posting to an external service.
 
-**A rule applies to every effectful call, and a read needs two parties to agree.** An exposure rule applies to every
-connector call of its action class except a read. A call counts as a read only when its connector declares the tool
-`read_only` and the tenant policy also lists the action class as a read. Either one alone is not enough, and a tool
-that is not listed counts as effectful. The connector's flag is a hint shown to whoever edits the policy; on its own it
-never exempts a call.
+**`on_observed` applies to every call; a read is exempt only from `on_unknown`, and needs two parties to agree.**
+A read's input still leaves the tenant: a search query, a URL or a lookup key can carry what the attempt has seen. After
+observed exposure that is the usual way data is taken out, so `on_observed` applies to every connector call of its
+action class, reads included. `on_unknown` applies to every call except a read. A call counts as a read only when its
+connector declares the tool `read_only` and the tenant policy also lists the action class as a read. Either one alone
+is not enough, and a tool that is not listed counts as effectful. The connector's flag is a hint shown to whoever edits
+the policy; on its own it never exempts a call.
 
 **Approval fatigue is limited by narrow, deterministic rules, not by trusting content.**
 
@@ -111,7 +119,9 @@ never exempts a call.
 - An approval raised by an exposure rule lists its reasons: each observed source's connection, tool and operation,
   and each unknown channel, with no result content. The allow-once grant stays bound to the call's input digest.
 
-**Trusted sources are tenant policy, and nothing else.** Only the tenant policy can name a connection and tool whose
+**Trusted sources are tenant policy, and nothing else, and they come later.** The first version has none: every
+connector result counts as observed until monitor data shows which sources cause the approvals. When they are added,
+only the tenant policy can name a connection and tool whose
 results do not count as observed exposure, for example an internal wiki written only by the tenant's staff. It is
 edited by the principals allowed to edit tenant policy today. The policy records who named the source and when, under
 its policy generation. A submitter, a connection owner acting as one, a connector and a runtime cannot. A trusted
@@ -141,8 +151,10 @@ and counts, never result content.
   records that limit; it does not remove it.
 - A submitter's declaration only adds exposure. A brief carrying hostile text without the declaration still counts as
   unknown exposure, never as trusted.
-- The runtime host's egress is recorded as closed only on operator configuration until #220 makes it enforceable and
-  probeable.
+- The runtime host's egress stays unknown until #220 makes it enforceable and probeable. An operator's statement is
+  recorded as declared, not probed.
+- A read is exempt from `on_unknown`. A read made before any observed exposure can still carry data from the brief or
+  a sandbox read out of the tenant, and only `on_observed` and the existing checks govern it.
 - A tenant-named trusted source is trusted by the tenant's choice. dac-plane records the choice; it cannot check the
   content.
 - A connector that misreports `read_only` matters only where the tenant has also listed the action class as a read.
@@ -156,6 +168,8 @@ and counts, never result content.
   can only add exposure.
 - **Trust content the owner provides:** rejected. An owner can paste third-party text without knowing it carries
   instructions.
+- **Exempt reads from every exposure rule:** rejected. A read's input leaves the tenant, so after observed exposure it
+  can carry data out like any other call.
 - **Exempt reads on the connector's `read_only` flag alone:** rejected. The connector does not decide the tenant's
   policy, and one misreported flag would open a write path.
 - **Classify content with a model:** rejected by #214. A classifier is not deterministic, can be attacked with the text
@@ -168,7 +182,7 @@ and counts, never result content.
 ## Consequences
 
 - The schema gains `attempt_exposure` and new fields on the connector decision records. Tenant policy gains the
-  exposure rules, the read list and trusted sources. Under
+  exposure rules, the read list and, later, trusted sources. Under
   [ADR-0011](0011-roll-compatible-binaries-before-schema-migrations.md), a binary ahead of its migration decides as today
   and records nothing.
 - The adapter kit gains `sources.mediated` for runtimes and `network.none` for environments in a minor version. For an
@@ -180,10 +194,14 @@ and counts, never result content.
 
 ## Follow-up issues, once accepted
 
+In this order. The first stands on its own and gives the monitor data the later ones need.
+
 1. Record exposure at the gateway and at attempt start: the `attempt_exposure` table, the decision fields, and monitor
    mode.
-2. Add the exposure rules to tenant policy, with the read list, trusted sources and the `exposed` denial reason.
+2. Add the exposure rules to tenant policy, with the channel filter on `on_unknown`, the read list and the `exposed`
+   denial reason.
 3. Add the `sources.mediated` and `network.none` capabilities and the operator configuration for closed channels, and
    have Codex and E2B offer them.
 4. Show exposure reasons on connector approvals, through the Surface API and A2A.
 5. Add the optional `external_content` flag to task submission, and carry exposure with recovery context.
+6. Add tenant-named trusted sources, once monitor data shows which sources cause the approvals.
