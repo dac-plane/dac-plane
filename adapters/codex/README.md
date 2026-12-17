@@ -21,6 +21,11 @@ and then only in the environment assigned to the Attempt
 inside the environment. Credentials are read from files, passed only in the child process environment
 and redacted from app-server stderr.
 
+Run as `dac-codex-adapter egress-proxy`, the same executable is the runtime host's egress proxy (#220). It listens on
+port 3128 and opens a tunnel only to the hosts and ports of `DAC_CODEX_BASE_URL`, `DAC_ADAPTER_TOKEN_URL` and
+`DAC_CODEX_EXEC_SERVER_URL`, where `{resource}` matches one sandbox name. The pilot stack runs it as `runtime-egress`
+([Deploy](../../docs/guides/deploy/index.md#runtime-confinement)).
+
 The first qualification configuration is `camer`, `https://api.ai.camer.digital/v1`, Responses wire
 protocol, and `deepseek-v4-flash-0731`. Those values are not defaults in a neutral DAC contract.
 

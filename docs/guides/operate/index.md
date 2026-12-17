@@ -68,15 +68,29 @@ Back up (step 9), set the new digests in `pilot.env`, then
 ```sh
 pilot run --rm migrate migrate status       # the new release must serve the current schema
 pilot up -d --wait --force-recreate --no-deps dac-plane
-pilot up -d --wait --force-recreate --no-deps artifact-adapter e2b-adapter codex-adapter
+pilot up -d --wait --force-recreate --no-deps artifact-adapter e2b-adapter runtime-egress codex-adapter
 pilot run --rm migrate                      # its default command is migrate up
 ```
 
 then verify ([step 6](../deploy/index.md#6-verify)). Every roll takes `--no-deps`: `dac-plane` depends on
 `migrate`, which runs the same image, so `pilot up dac-plane` without it would recreate `migrate` and apply the new
-schema before the binaries have rolled.
+schema before the binaries have rolled. `runtime-egress` runs the Codex adapter's image, so it rolls with the
+adapters.
 
-Before the migration, roll back by restoring the previous digests against the unchanged schema. After it, a binary
+The first upgrade to a `compose.pilot.yaml` that
+[confines the runtime adapter](../deploy/index.md#runtime-confinement) also moves the artifact store onto the
+`runtime` network. Copy the new file first, and before rolling the adapters recreate the artifact store and the
+storage server that shares its network:
+
+```sh
+pilot up -d --wait --force-recreate --no-deps artifact-store artifact-store-seaweedfs
+```
+
+Artifact uploads and downloads fail while they restart.
+
+Before the migration, roll back by restoring the previous digests against the unchanged schema. A rollback to a
+release from before the runtime adapter was confined also needs that release's `compose.pilot.yaml`: its adapter image
+has no egress proxy. After it, a binary
 rollback is safe only while the schema is inside the older release's range; check with `migrate status` first.
 `migrate down-to` refuses a downgrade that would discard recorded evidence. That refusal is a stop condition, not a
 prompt to delete data.

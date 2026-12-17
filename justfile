@@ -399,6 +399,17 @@ check-pilot-compose:
     for name in DAC_PLANE_IMAGE DAC_TRUST_BUNDLE_FILE DAC_ADAPTER_TOKEN_URL DAC_RUNTIME_PROVIDER_ID DAC_E2B_TEMPLATE_ID DAC_CODEX_MODEL; do
       if (unset "$name"; "${compose[@]}" config -q 2>/dev/null); then fail "$name has a default"; fi
     done
+    # The runtime adapter is confined (#220): it is only on the internal runtime network, which it shares with
+    # dac-plane, the artifact store and the egress proxy alone, and its destinations outside the stack go through
+    # that proxy, which runs the adapter's own image and reads the same destination settings.
+    "${compose[@]}" config --format json >"$work/resolved.json"
+    q() { jq -c "$1" "$work/resolved.json"; }
+    [[ "$(q '.networks.runtime.internal')" == true ]] || fail "the runtime network is not internal"
+    [[ "$(q '.services["codex-adapter"].networks | keys')" == '["runtime"]' ]] || fail "the runtime adapter is on a network other than runtime"
+    [[ "$(q '[.services | to_entries[] | select(.value.networks // {} | has("runtime")) | .key] | sort')" == '["artifact-store","codex-adapter","dac-plane","runtime-egress"]' ]] || fail "something else shares the runtime network"
+    [[ "$(q '.services | [.["runtime-egress"].image == .["codex-adapter"].image, .["runtime-egress"].command]')" == '[true,["egress-proxy"]]' ]] || fail "the egress proxy does not run the adapter's image"
+    [[ "$(q '.services | (.["codex-adapter"].environment | {DAC_ADAPTER_TOKEN_URL, DAC_CODEX_BASE_URL, DAC_CODEX_EXEC_SERVER_URL}) == .["runtime-egress"].environment')" == true ]] || fail "the egress proxy does not read exactly the adapter's destinations"
+    [[ "$(q '.services["codex-adapter"].environment | [.HTTPS_PROXY, .NO_PROXY, .HTTP_PROXY, .ALL_PROXY]')" == '["http://runtime-egress:3128","dac-plane,artifact-store",null,null]' ]] || fail "the runtime adapter does not send its outside destinations through the egress proxy"
     # The reference issuer composes over the pilot and publishes only its own port beside the Surface API.
     export DAC_KEYCLOAK_DB_PASSWORD_FILE=/dev/null DAC_KEYCLOAK_ADMIN_PASSWORD_FILE=/dev/null
     [[ "$("${compose[@]}" -f deploy/compose/compose.keycloak.yaml config --format json | jq -c '[.services[] | .ports // [] | .[] | {host_ip, target}] | sort_by(.target)')" == '[{"host_ip":"127.0.0.1","target":8443},{"host_ip":"127.0.0.1","target":8443}]' ]] || fail "the Keycloak overlay publishes something unexpected"
