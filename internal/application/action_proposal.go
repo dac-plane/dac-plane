@@ -79,3 +79,25 @@ func GetActionProposal(ctx context.Context, pool *pgxpool.Pool, actor identity.A
 	})
 	return view, err
 }
+
+// checkActionProposal refuses an approval of a runtime request unless a
+// stored proposal shows the exact action it binds (ADR-0037). Only a schema
+// that predates proposals approves without one (ADR-0011).
+func checkActionProposal(ctx context.Context, u *unit, request lifecycle.AttentionRequest) error {
+	proposal, err := store.GetActionProposal(ctx, u.uow, request.Tenant, request.ID)
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		migrated, err := store.ActionProposalsMigrated(ctx, u.uow)
+		if err != nil || !migrated {
+			return err
+		}
+	case err != nil:
+		return err
+	case string(request.ActionDigest) == proposal.Digest():
+		return nil
+	}
+	return &lifecycle.TransitionError{Code: lifecycle.RejectDecisionNotAllowed, Change: lifecycle.Change{
+		Tenant: request.Tenant, Record: lifecycle.RecordAttention, RecordID: request.ID.Untyped(),
+		Event: "decide", From: string(request.State), Version: request.Version,
+	}}
+}

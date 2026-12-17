@@ -1,28 +1,37 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "ActionProposal",
-  "description": "Bounded exact effect and a digest of the underlying provider evidence. The canonical proposal JSON is hashed by the attention request.",
+  "description": "Bounded exact effect and a digest of the underlying provider evidence. A process.exec or fs.write proposal shows display fields, and the attention request hashes the canonical proposal JSON. Any other action shows its exact input as JSON text; evidence_digest and the attention request's digest are then the SHA-256 of those bytes, which validators of this schema cannot check.",
   "type": "object",
   "required": ["action", "evidence_digest"],
   "additionalProperties": false,
   "properties": {
-    "action": {"enum": ["process.exec", "fs.write"]},
+    "action": {"$ref": "../identity/common.schema.json#/$defs/actionClass"},
     "command": {"type": "string", "minLength": 1, "maxLength": 8192},
     "cwd": {"type": "string", "minLength": 1, "maxLength": 4096},
     "path": {"type": "string", "minLength": 1, "maxLength": 4096},
+    "input": {"type": "string", "minLength": 1, "maxLength": 32768},
     "evidence_digest": {"$ref": "../identity/common.schema.json#/$defs/digest"}
   },
   "allOf": [
     {
       "if": {"properties": {"action": {"const": "process.exec"}}},
-      "then": {"required": ["command", "cwd"], "not": {"required": ["path"]}},
-      "else": {"required": ["path"], "not": {"anyOf": [{"required": ["command"]}, {"required": ["cwd"]}]}}
+      "then": {"required": ["command", "cwd"], "not": {"anyOf": [{"required": ["path"]}, {"required": ["input"]}]}}
+    },
+    {
+      "if": {"properties": {"action": {"const": "fs.write"}}},
+      "then": {"required": ["path"], "not": {"anyOf": [{"required": ["command"]}, {"required": ["cwd"]}, {"required": ["input"]}]}}
+    },
+    {
+      "if": {"properties": {"action": {"not": {"enum": ["process.exec", "fs.write"]}}}},
+      "then": {"required": ["input"], "not": {"anyOf": [{"required": ["command"]}, {"required": ["cwd"]}, {"required": ["path"]}]}}
     },
     {
       "properties": {
         "command": {"not": {"pattern": "\u0000"}},
         "cwd": {"not": {"pattern": "\u0000"}},
-        "path": {"not": {"pattern": "\u0000"}}
+        "path": {"not": {"pattern": "\u0000"}},
+        "input": {"not": {"pattern": "\u0000"}}
       }
     }
   ]

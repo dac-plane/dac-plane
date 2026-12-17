@@ -19,6 +19,7 @@ func TestSecurityStatefulActionsSerializeAcrossAttemptsAndFreshRetry(t *testing.
 	s, rt := g.live(t, "second-action-attempt")
 	g.ingestNow(t, g.event(rt, s, 1, simulator.RowsFrame(false, row(1, contracts.EntryRuntimeStarted, contracts.RuntimeStarted{NativeRef: "s-2"}))))
 	g.raise(t, rt, s, 2, contracts.AttentionRequested{NativeRef: "action-2", Kind: lifecycle.AttentionActionApproval, Action: g.cmd.Request.Action, ActionDigest: g.cmd.Request.InputDigest, Scope: g.cmd.Request.Scope, ExpiresAt: g.at.Add(time.Hour)})
+	g.propose(t, "action-2", g.cmd.Input)
 	request := g.attention(t, s)
 	dc := g.decideCommand("approve-second", request, lifecycle.DecisionApproveStanding)
 	dc.At = g.at

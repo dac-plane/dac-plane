@@ -199,6 +199,13 @@ func decide(ctx context.Context, u *unit, cmd DecideAttention) (json.RawMessage,
 		}
 	}
 
+	if connectorCall == nil && request.Kind == lifecycle.AttentionActionApproval &&
+		(cmd.Kind == lifecycle.DecisionApproveOnce || cmd.Kind == lifecycle.DecisionApproveStanding) {
+		if err := checkActionProposal(ctx, u, request); err != nil {
+			return nil, err
+		}
+	}
+
 	if cmd.Kind == lifecycle.DecisionAnswer {
 		if err := checkAnswerText(ctx, u, tenant, request, cmd); err != nil {
 			return nil, err

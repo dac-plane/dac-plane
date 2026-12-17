@@ -205,6 +205,7 @@ func TestCancelDispatchedTaskWaitsForStops(t *testing.T) {
 	f.seedSendPolicy(t)
 	s, rt := f.executing(t, "n-1")
 	f.raise(t, rt, s, 2, approval("a-1", f.at.Add(time.Hour)))
+	f.propose(t, "a-1", approvalInput)
 	request := f.attention(t, s)
 	approved := f.decide(t, f.decideCommand("d-1", request, lifecycle.DecisionApproveOnce))
 	grantID, err := ids.Parse[ids.Grant](approved.GrantID)

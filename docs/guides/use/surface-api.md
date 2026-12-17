@@ -164,9 +164,10 @@ with text is refused with `503 not-migrated`.
 
 For a pending runtime action approval, read `GET /attention/{attention}/action-proposal` before showing the
 decision controls. A `process.exec` proposal carries the exact command and its working directory.
-An `fs.write` proposal carries the exact target path when the provider supplies it. Render the returned
-command as text. It can include literal arguments from the provider. Separate environment values, file
-contents and raw callbacks stay private.
+An `fs.write` proposal carries the exact target path when the provider supplies it. A proposal for any other
+action, such as a governed action, carries its exact `input` as JSON text, and its digest is the digest of those
+bytes. Render the returned command and input as text. It can include literal arguments from the provider.
+Separate environment values, file contents and raw callbacks stay private.
 
 The response gives the proposal, its `action_digest`, the attention version, and its scope when set.
 Use the `ETag` as `If-Match` when posting the decision. An approval once is bound to that action.
@@ -179,7 +180,9 @@ show whole without raising a request. That covers a command asking for extra per
 to a running terminal, and a patch that writes more than one path, moves a file or asks for a writable root
 ([ADR-0037](https://github.com/dac-plane/dac-plane/blob/main/docs/adr/0037-decline-codex-approvals-a-responder-cannot-read.md)).
 On Codex, such an action is declined until the proposal contract can show it, and the agent is told it was declined.
-A request from another runtime that has no proposal can still be decided as before.
+An approval needs a proposal: `approve_once` or `approve_standing` on a runtime approval without a stored proposal
+that matches its `action_digest` is refused with `409` and `decision_not_allowed`, from any runtime. `deny` is always
+available. While a deployment has not run the migration that stores proposals, approvals are decided as before.
 Connector proposals use their separate `/attention/{attention}/connector-call` route.
 
 ## Connections and grants

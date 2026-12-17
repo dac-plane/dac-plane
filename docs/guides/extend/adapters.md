@@ -89,8 +89,11 @@ For a runtime action approval with an exact command or file path, use
 `action_digest`. Follow it with a `tool.effect` entry carrying the same `native_ref` and
 the `proposal` in the same rows frame. Hash the underlying provider input into
 `evidence_digest` and send only the exact command and working directory or the exact
-path as display fields. If the runtime only supplies a scope or a partial description,
-send the digest-only attention request.
+path as display fields. For any other action, put the exact input bytes, as JSON text, in the
+proposal's `input`, with `evidence_digest` and `action_digest` both the SHA-256 of those bytes.
+A responder cannot approve a request without a matching proposal, only deny it. So if the
+runtime only supplies a scope or a partial description, decline the action instead of raising
+a request.
 
 [`examples/minimal`](https://github.com/dac-plane/dac-plane/tree/main/adapterkit/examples/minimal) is a complete
 adapter that passes the conformance suite, and the

@@ -19,6 +19,7 @@ type actionProposal struct {
 		Action  string `json:"action"`
 		Command string `json:"command,omitempty"`
 		CWD     string `json:"cwd,omitempty"`
+		Input   string `json:"input,omitempty"`
 		Path    string `json:"path,omitempty"`
 	} `json:"proposal"`
 }
