@@ -81,7 +81,7 @@ func (f *fakeNative) Call(_ context.Context, method string, params, result any) 
 		}
 		response = map[string]any{"turn": map[string]any{"id": "turn-1", "status": "inProgress"}}
 		if f.failTurnStart {
-			f.requests <- appserver.Message{ID: json.RawMessage(`17`), Method: "item/commandExecution/requestApproval", Params: json.RawMessage(`{"threadId":"thread-1","turnId":"turn-1","itemId":"approval-during-start","command":"touch result.txt"}`)}
+			f.requests <- appserver.Message{ID: json.RawMessage(`17`), Method: "item/commandExecution/requestApproval", Params: json.RawMessage(`{"threadId":"thread-1","turnId":"turn-1","itemId":"approval-during-start","command":"touch result.txt","cwd":"/workspace"}`)}
 			return errors.New("turn/start response lost")
 		}
 		if f.completeOnTurnStart {
@@ -856,7 +856,6 @@ func TestCommandProposalRequiresAnOrdinaryCommand(t *testing.T) {
 		"subcommand":                `{"command":"cat","cwd":"/workspace","approvalId":"callback-1"}`,
 		"network":                   `{"command":"cat","cwd":"/workspace","networkApprovalContext":{}}`,
 		"permissions":               `{"command":"cat","cwd":"/workspace","additionalPermissions":{}}`,
-		"policy amendment":          `{"command":"cat","cwd":"/workspace","proposedExecpolicyAmendment":["cat"]}`,
 		"network policy amendment":  `{"command":"cat","cwd":"/workspace","proposedNetworkPolicyAmendments":[{}]}`,
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -868,6 +867,283 @@ func TestCommandProposalRequiresAnOrdinaryCommand(t *testing.T) {
 				t.Fatalf("partial proposal emitted: %+v", proposal)
 			}
 		})
+	}
+}
+
+// A command callback the responder could not read is declined when it arrives.
+// No attention is raised for it, so no approve_once can reach Codex as accept.
+func TestUndescribedCommandApprovalIsDeclined(t *testing.T) {
+	for name, fields := range map[string]string{
+		"missing working directory": `"command":"touch result.txt"`,
+		"stdin":                     `"command":"cat","cwd":"/workspace","kind":"writeStdin"`,
+		"subcommand":                `"command":"cat","cwd":"/workspace","approvalId":"callback-1"`,
+		"network":                   `"command":null,"cwd":null,"networkApprovalContext":{"host":"example.com","protocol":"https"}`,
+		"permissions":               `"command":"cat","cwd":"/workspace","additionalPermissions":{"network":{"enabled":true},"fileSystem":null}`,
+		"network policy amendment":  `"command":"cat","cwd":"/workspace","proposedNetworkPolicyAmendments":[{"host":"example.com","action":"allow"}]`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := setup(t)
+			if _, err := f.adapter.Send(context.Background(), startRequest(validStart)); err != nil {
+				t.Fatal(err)
+			}
+			params := `{"threadId":"thread-1","turnId":"turn-1","itemId":"approval-1",` + fields + `}`
+			f.adapter.processNativeRequest(appserver.Message{ID: json.RawMessage(`17`), Method: "item/commandExecution/requestApproval", Params: json.RawMessage(params)})
+			f.native.mu.Lock()
+			replies := append([]json.RawMessage(nil), f.native.replies...)
+			f.native.mu.Unlock()
+			if len(replies) != 1 || string(replies[0]) != `{"id":17,"result":{"decision":"decline"}}` {
+				t.Fatalf("native replies = %s", replies)
+			}
+			events, err := f.store.EventsAfter(testOperation, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, event := range events {
+				if event.Kind == "attention.requested" || event.Kind == "tool.effect" {
+					t.Fatalf("undescribed approval raised %s: %s", event.Kind, event.Payload)
+				}
+			}
+			decision := `{"decision_id":"01a18301-0000-7000-8000-000000000010","attention":"01a18301-0000-7000-8000-000000000011","attempt":"` + testAttempt + `","native_ref":"approval-1","kind":"approve_once","expires_at":"2026-10-28T16:00:00Z"}`
+			request := startRequest(decision)
+			request.Method = "steer_turn"
+			reply, err := f.adapter.Send(context.Background(), request)
+			if err != nil || reply.Durability != wire.DurabilityRejected {
+				t.Fatalf("approve_once for a declined callback = %+v, %v", reply, err)
+			}
+			f.native.mu.Lock()
+			defer f.native.mu.Unlock()
+			if len(f.native.replies) != 1 {
+				t.Fatalf("a second native reply was sent: %s", f.native.replies)
+			}
+		})
+	}
+}
+
+// A proposed execpolicy amendment is an offer: Codex applies it only for the
+// acceptWithExecpolicyAmendment decision, which the adapter never sends. A plain
+// accept runs the proposed command once, so the command and cwd are its effect.
+func TestPolicyAmendmentOfferKeepsTheCommandProposal(t *testing.T) {
+	f := setup(t)
+	if _, err := f.adapter.Send(context.Background(), startRequest(validStart)); err != nil {
+		t.Fatal(err)
+	}
+	params := json.RawMessage(`{"threadId":"thread-1","turnId":"turn-1","itemId":"approval-1","command":"cargo test","cwd":"/workspace","proposedExecpolicyAmendment":["cargo","test"]}`)
+	f.adapter.processNativeRequest(appserver.Message{ID: json.RawMessage(`17`), Method: "item/commandExecution/requestApproval", Params: params})
+	digest, err := canonicalHash(params)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := wire.ActionProposal{Action: "process.exec", Command: "cargo test", CWD: "/workspace", EvidenceDigest: digest}
+	events, err := f.store.EventsAfter(testOperation, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var approval map[string]any
+	var effect struct {
+		Proposal wire.ActionProposal `json:"proposal"`
+	}
+	for _, event := range events {
+		switch event.Kind {
+		case "attention.requested":
+			if err := json.Unmarshal(event.Payload, &approval); err != nil {
+				t.Fatal(err)
+			}
+		case "tool.effect":
+			if err := json.Unmarshal(event.Payload, &effect); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if effect.Proposal != want || approval["action_digest"] != want.Digest() {
+		t.Fatalf("attention %v with proposal %+v, want %+v", approval, effect.Proposal, want)
+	}
+	decision := `{"decision_id":"01a18301-0000-7000-8000-000000000010","attention":"01a18301-0000-7000-8000-000000000011","attempt":"` + testAttempt + `","native_ref":"approval-1","kind":"approve_once","expires_at":"2026-10-28T16:00:00Z"}`
+	request := startRequest(decision)
+	request.Method = "steer_turn"
+	if reply, err := f.adapter.Send(context.Background(), request); err != nil || reply.Outcome != wire.OutcomeOK {
+		t.Fatalf("steer=%+v err=%v", reply, err)
+	}
+	f.native.mu.Lock()
+	defer f.native.mu.Unlock()
+	if len(f.native.replies) != 1 || string(f.native.replies[0]) != `{"id":17,"result":{"decision":"accept"}}` {
+		t.Fatalf("native replies = %s", f.native.replies)
+	}
+}
+
+const onePathChange = `[{"path":"/home/user/notes.txt","kind":{"type":"update","move_path":null},"diff":"@@ -1 +1 @@\n-old\n+new\n"}]`
+
+// fileChangeStarted is the item/started notification Codex 0.165.0 sends for a
+// patch before it asks to approve the patch.
+func fileChangeStarted(item, changes string) appserver.Message {
+	return appserver.Message{Method: "item/started", Params: json.RawMessage(`{"threadId":"thread-1","turnId":"turn-1","startedAtMs":1,"item":{"type":"fileChange","id":"` + item + `","changes":` + changes + `,"status":"inProgress"}}`)}
+}
+
+func fileApproval(id, item, fields string) appserver.Message {
+	return appserver.Message{ID: json.RawMessage(id), Method: "item/fileChange/requestApproval", Params: json.RawMessage(`{"threadId":"thread-1","turnId":"turn-1","itemId":"` + item + `","startedAtMs":1` + fields + `}`)}
+}
+
+// approvalEvents returns the attention request and proposal raised for an item.
+func approvalEvents(t *testing.T, f *fixture, item string) (map[string]any, wire.ActionProposal) {
+	t.Helper()
+	events, err := f.store.EventsAfter(testOperation, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var approval map[string]any
+	var effect struct {
+		NativeRef string              `json:"native_ref"`
+		Proposal  wire.ActionProposal `json:"proposal"`
+	}
+	for _, event := range events {
+		var ref struct {
+			NativeRef string `json:"native_ref"`
+		}
+		if json.Unmarshal(event.Payload, &ref) != nil || ref.NativeRef != item {
+			continue
+		}
+		switch event.Kind {
+		case "attention.requested":
+			if err := json.Unmarshal(event.Payload, &approval); err != nil {
+				t.Fatal(err)
+			}
+		case "tool.effect":
+			if err := json.Unmarshal(event.Payload, &effect); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	return approval, effect.Proposal
+}
+
+func TestFileApprovalNamesThePathItWrites(t *testing.T) {
+	f := setup(t)
+	if _, err := f.adapter.Send(context.Background(), startRequest(validStart)); err != nil {
+		t.Fatal(err)
+	}
+	f.adapter.processNotification(fileChangeStarted("patch-1", onePathChange))
+	request := fileApproval(`17`, "patch-1", `,"reason":null,"grantRoot":null`)
+	f.adapter.processNativeRequest(request)
+	approval, proposal := approvalEvents(t, f, "patch-1")
+	callback, err := canonicalHash(request.Params)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if proposal.Action != "fs.write" || proposal.Path != "/home/user/notes.txt" || proposal.Validate() != nil {
+		t.Fatalf("file proposal = %+v", proposal)
+	}
+	// The callback holds no path, so evidence over the callback alone binds nothing.
+	if proposal.EvidenceDigest == callback {
+		t.Fatal("evidence digest covers the callback but not the change")
+	}
+	if approval["action"] != "fs.write" || approval["action_digest"] != proposal.Digest() {
+		t.Fatalf("attention = %v, proposal digest %s", approval, proposal.Digest())
+	}
+	decision := `{"decision_id":"01a18301-0000-7000-8000-000000000010","attention":"01a18301-0000-7000-8000-000000000011","attempt":"` + testAttempt + `","native_ref":"patch-1","kind":"approve_once","expires_at":"2026-10-28T16:00:00Z"}`
+	steer := startRequest(decision)
+	steer.Method = "steer_turn"
+	if reply, err := f.adapter.Send(context.Background(), steer); err != nil || reply.Outcome != wire.OutcomeOK {
+		t.Fatalf("steer=%+v err=%v", reply, err)
+	}
+	f.native.mu.Lock()
+	defer f.native.mu.Unlock()
+	if len(f.native.replies) != 1 || string(f.native.replies[0]) != `{"id":17,"result":{"decision":"accept"}}` {
+		t.Fatalf("native replies = %s", f.native.replies)
+	}
+}
+
+func TestFileApprovalDigestCommitsToThePathAndTheChange(t *testing.T) {
+	digest := func(changes string) string {
+		f := setup(t)
+		if _, err := f.adapter.Send(context.Background(), startRequest(validStart)); err != nil {
+			t.Fatal(err)
+		}
+		f.adapter.processNotification(fileChangeStarted("patch-1", changes))
+		f.adapter.processNativeRequest(fileApproval(`17`, "patch-1", ``))
+		approval, proposal := approvalEvents(t, f, "patch-1")
+		if proposal.Action != "fs.write" || approval["action_digest"] != proposal.Digest() {
+			t.Fatalf("attention %v with proposal %+v", approval, proposal)
+		}
+		return proposal.Digest()
+	}
+	base := digest(onePathChange)
+	otherContent := digest(strings.Replace(onePathChange, `+new`, `+newer`, 1))
+	otherPath := digest(strings.Replace(onePathChange, `/home/user/notes.txt`, `/home/user/other.txt`, 1))
+	if base == otherContent || base == otherPath || otherContent == otherPath {
+		t.Fatalf("digests do not tell the changes apart: %s %s %s", base, otherContent, otherPath)
+	}
+}
+
+func TestFileApprovalWithoutOneExactPathIsDeclined(t *testing.T) {
+	twoPaths := `[{"path":"/home/user/a.txt","kind":{"type":"add"},"diff":"a"},{"path":"/home/user/b.txt","kind":{"type":"add"},"diff":"b"}]`
+	for name, tc := range map[string]struct{ changes, fields string }{
+		"grant root":     {onePathChange, `,"grantRoot":"/home/user"`},
+		"unseen item":    {``, ``},
+		"two paths":      {twoPaths, ``},
+		"move":           {strings.Replace(onePathChange, `"move_path":null`, `"move_path":"/home/user/moved.txt"`, 1), ``},
+		"relative path":  {strings.Replace(onePathChange, `/home/user/notes.txt`, `notes.txt`, 1), ``},
+		"no change":      {`[]`, ``},
+		"completed item": {onePathChange, ``},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := setup(t)
+			if _, err := f.adapter.Send(context.Background(), startRequest(validStart)); err != nil {
+				t.Fatal(err)
+			}
+			if tc.changes != "" {
+				f.adapter.processNotification(fileChangeStarted("patch-1", tc.changes))
+			}
+			if name == "completed item" {
+				completed := fileChangeStarted("patch-1", tc.changes)
+				completed.Method = "item/completed"
+				f.adapter.processNotification(completed)
+			}
+			f.adapter.processNativeRequest(fileApproval(`17`, "patch-1", tc.fields))
+			f.native.mu.Lock()
+			replies := append([]json.RawMessage(nil), f.native.replies...)
+			f.native.mu.Unlock()
+			if len(replies) != 1 || string(replies[0]) != `{"id":17,"result":{"decision":"decline"}}` {
+				t.Fatalf("native replies = %s", replies)
+			}
+			if approval, proposal := approvalEvents(t, f, "patch-1"); approval != nil || proposal.Action != "" {
+				t.Fatalf("undescribed file approval raised %v with %+v", approval, proposal)
+			}
+		})
+	}
+}
+
+// The app-server reader queues notifications and requests on two channels in
+// the order Codex wrote them. A file-change approval must see the item/started
+// queued before it, whichever channel the adapter happens to read first.
+func TestFileApprovalFollowsTheItemQueuedBeforeIt(t *testing.T) {
+	f := setup(t)
+	if _, err := f.adapter.Send(context.Background(), startRequest(validStart)); err != nil {
+		t.Fatal(err)
+	}
+	for i := range 20 {
+		item := fmt.Sprintf("patch-%d", i)
+		// Hold the consumer inside an earlier notification so that both
+		// messages below are queued before it reads either.
+		f.adapter.deferredMu.Lock()
+		f.native.notifications <- appserver.Message{Method: "item/agentMessage/delta", Params: json.RawMessage(`{"threadId":"thread-1","turnId":"turn-1","itemId":"message","delta":"x"}`)}
+		for len(f.native.notifications) != 0 {
+			time.Sleep(time.Millisecond)
+		}
+		f.native.notifications <- fileChangeStarted(item, onePathChange)
+		f.native.requests <- fileApproval(fmt.Sprint(100+i), item, ``)
+		f.adapter.deferredMu.Unlock()
+		waitFor(t, func() bool {
+			f.native.mu.Lock()
+			declined := len(f.native.replies) != 0
+			f.native.mu.Unlock()
+			approval, proposal := approvalEvents(t, f, item)
+			return declined || (approval != nil && proposal.Action == "fs.write")
+		})
+		f.native.mu.Lock()
+		replies := append([]json.RawMessage(nil), f.native.replies...)
+		f.native.mu.Unlock()
+		if len(replies) != 0 {
+			t.Fatalf("approval %d was handled before its item: %s", i, replies)
+		}
 	}
 }
 
@@ -900,7 +1176,7 @@ func TestExpiredApprovalIsNotDeliveredToCodex(t *testing.T) {
 	if _, err := f.adapter.Send(context.Background(), startRequest(validStart)); err != nil {
 		t.Fatal(err)
 	}
-	f.native.requests <- appserver.Message{ID: json.RawMessage(`17`), Method: "item/commandExecution/requestApproval", Params: json.RawMessage(`{"threadId":"thread-1","turnId":"turn-1","itemId":"approval-expired","command":"touch result.txt"}`)}
+	f.native.requests <- appserver.Message{ID: json.RawMessage(`17`), Method: "item/commandExecution/requestApproval", Params: json.RawMessage(`{"threadId":"thread-1","turnId":"turn-1","itemId":"approval-expired","command":"touch result.txt","cwd":"/workspace"}`)}
 	waitFor(t, func() bool { _, err := f.store.NativeRequest("approval-expired"); return err == nil })
 	decision := `{"decision_id":"01a18301-0000-7000-8000-000000000030","attempt":"` + testAttempt + `","native_ref":"approval-expired","kind":"approve_once","expires_at":"2026-10-28T14:59:59Z"}`
 	request := startRequest(decision)
@@ -921,7 +1197,7 @@ func TestPreparedDecisionIsRetriedBeforeAcceptance(t *testing.T) {
 	if _, err := f.adapter.Send(context.Background(), startRequest(validStart)); err != nil {
 		t.Fatal(err)
 	}
-	f.native.requests <- appserver.Message{ID: json.RawMessage(`17`), Method: "item/commandExecution/requestApproval", Params: json.RawMessage(`{"threadId":"thread-1","turnId":"turn-1","itemId":"approval-1","command":"touch result.txt"}`)}
+	f.native.requests <- appserver.Message{ID: json.RawMessage(`17`), Method: "item/commandExecution/requestApproval", Params: json.RawMessage(`{"threadId":"thread-1","turnId":"turn-1","itemId":"approval-1","command":"touch result.txt","cwd":"/workspace"}`)}
 	waitFor(t, func() bool { _, err := f.store.NativeRequest("approval-1"); return err == nil })
 	f.native.mu.Lock()
 	f.native.failReplyOnce = true
@@ -977,7 +1253,7 @@ func TestRestartRequiresNativeApprovalRequestToBeReissued(t *testing.T) {
 	if err != nil || rejected.Durability != wire.DurabilityRejected {
 		t.Fatalf("stale native request=%+v err=%v", rejected, err)
 	}
-	native.requests <- appserver.Message{ID: json.RawMessage(`41`), Method: "item/commandExecution/requestApproval", Params: json.RawMessage(`{"threadId":"thread-1","turnId":"turn-1","itemId":"approval-1","command":"touch result.txt"}`)}
+	native.requests <- appserver.Message{ID: json.RawMessage(`41`), Method: "item/commandExecution/requestApproval", Params: json.RawMessage(`{"threadId":"thread-1","turnId":"turn-1","itemId":"approval-1","command":"touch result.txt","cwd":"/workspace"}`)}
 	waitFor(t, func() bool {
 		got, loadErr := store.NativeRequest("approval-1")
 		return loadErr == nil && got.Session == adapter.session

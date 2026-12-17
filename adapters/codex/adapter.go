@@ -84,6 +84,10 @@ type Adapter struct {
 	// lostEnvironments holds threads whose environment link is down.
 	lostMu           sync.Mutex
 	lostEnvironments map[string]bool
+	// fileChanges holds the changes of each file-change item in flight, by
+	// thread and item, so an approval for the item can name what it writes.
+	changesMu   sync.Mutex
+	fileChanges map[string]json.RawMessage
 }
 
 type deferredNative struct {
@@ -121,7 +125,7 @@ func New(config Config) (*Adapter, error) {
 	if _, err := rand.Read(sessionBytes); err != nil {
 		return nil, fmt.Errorf("create native session identity: %w", err)
 	}
-	a := &Adapter{config: config, stop: make(chan struct{}), session: hex.EncodeToString(sessionBytes), deferred: map[string][]deferredNative{}, flushing: map[string]bool{}, readyThreads: map[string]bool{}, starting: map[string]bool{}, uncertainStarts: map[string]bool{}, fatal: make(chan error, 1), lostEnvironments: map[string]bool{}}
+	a := &Adapter{config: config, stop: make(chan struct{}), session: hex.EncodeToString(sessionBytes), deferred: map[string][]deferredNative{}, flushing: map[string]bool{}, readyThreads: map[string]bool{}, starting: map[string]bool{}, uncertainStarts: map[string]bool{}, fatal: make(chan error, 1), lostEnvironments: map[string]bool{}, fileChanges: map[string]json.RawMessage{}}
 	if err := a.reconstruct(); err != nil {
 		return nil, err
 	}
@@ -938,6 +942,13 @@ func (a *Adapter) consume() {
 				requests = nil
 				continue
 			}
+			// The reader queues both kinds in the order Codex wrote them, so
+			// every notification written before this request is queued already.
+			// Handle those first: Codex starts a file-change item before it asks
+			// to approve it.
+			for queued := len(notifications); queued > 0; queued-- {
+				a.notification(<-notifications)
+			}
 			a.nativeRequest(m)
 		}
 	}
@@ -1020,10 +1031,12 @@ func (a *Adapter) processNotification(m appserver.Message) {
 			}
 			return
 		}
+		a.forgetFileChanges(op.ThreadID)
 		a.turnCompleted(op, binding.Turn.ID, binding.Turn.Status, m.Params)
 	case "thread/tokenUsage/updated":
 		_, _ = a.config.Journal.AppendEvent(op.ID, journal.Key(m.Method, string(m.Params)), "usage.reported", map[string]any{"unit": "tokens", "cumulative": binding.TokenUsage.Total.TotalTokens})
 	default:
+		a.trackFileChange(m.Method, binding.ThreadID, raw["item"])
 		if strings.HasPrefix(m.Method, "item/") || strings.Contains(m.Method, "delta") {
 			_, _ = a.config.Journal.AppendEvent(op.ID, journal.Key(m.Method, string(m.Params)), "progress", map[string]any{"native_method": m.Method})
 		}
@@ -1121,6 +1134,20 @@ func (a *Adapter) processNativeRequest(m appserver.Message) {
 	if err != nil {
 		return
 	}
+	var proposal wire.ActionProposal
+	var ok bool
+	if action == "process.exec" {
+		proposal, ok = commandProposal(m.Params, digest)
+	} else {
+		proposal, ok = fileProposal(m.Params, a.fileChange(p.ThreadID, p.ItemID))
+		// The callback names no path: a reissue is the same request only if
+		// its item's changes are the same too.
+		digest = proposal.EvidenceDigest
+	}
+	if !ok {
+		a.declineUndescribed(op, m, p.ItemID)
+		return
+	}
 	request := journal.NativeRequest{NativeRef: p.ItemID, Operation: op.ID, Method: m.Method, Session: a.session, RequestID: m.ID, EvidenceDigest: digest}
 	if err := a.config.Journal.PutNativeRequest(request); err != nil {
 		if errors.Is(err, journal.ErrPayloadMismatch) {
@@ -1133,20 +1160,37 @@ func (a *Adapter) processNativeRequest(m appserver.Message) {
 		"scope": map[string]string{"class": "global"}, "expires_at": a.config.Now().Add(15 * time.Minute),
 	}
 	observations := []journal.Observation{{Native: "attention:" + p.ItemID, Kind: "attention.requested", Payload: attention}}
-	if action == "process.exec" {
-		if proposal, ok := commandProposal(m.Params, digest); ok {
-			attention["action_digest"] = proposal.Digest()
-			observations = append(observations, journal.Observation{
-				Native: "effect:" + p.ItemID, Kind: "tool.effect",
-				Payload: map[string]any{"native_ref": p.ItemID, "proposal": proposal},
-			})
-		}
+	if proposal.Action != "" {
+		attention["action_digest"] = proposal.Digest()
+		observations = append(observations, journal.Observation{
+			Native: "effect:" + p.ItemID, Kind: "tool.effect",
+			Payload: map[string]any{"native_ref": p.ItemID, "proposal": proposal},
+		})
 	}
 	_, _ = a.config.Journal.AppendEvents(op.ID, observations...)
 }
 
-// commandProposal selects ordinary command callbacks whose exact command and
-// cwd the pinned native API supplies. A file grant root is not a target path.
+// declineUndescribed refuses a native approval whose effect no proposal can
+// show. Raising it would ask a responder to approve what they cannot read, and
+// Codex would act on the accept with everything the callback asked for.
+func (a *Adapter) declineUndescribed(op journal.Operation, m appserver.Message, item string) {
+	if err := a.config.Native.Reply(m.ID, map[string]string{"decision": "decline"}); err != nil {
+		a.logDecisionFailure("native_reply_failed", err)
+		return
+	}
+	if a.config.Logger != nil {
+		a.config.Logger.Warn("Codex approval declined: its effect cannot be shown to a responder", "native_method", m.Method)
+	}
+	_, _ = a.config.Journal.AppendEvent(op.ID, "declined:"+journal.Key(m.Method, string(m.Params)), "progress",
+		map[string]any{"native_method": m.Method, "native_ref": item, "declined": "undescribed_approval"})
+}
+
+// commandProposal selects command callbacks whose whole effect, once accepted,
+// is the exact command and cwd the pinned native API supplies. Extra
+// permissions, a network target, stdin and subcommand callbacks reach further
+// than that. A proposed execpolicy amendment does not: Codex applies it only
+// for acceptWithExecpolicyAmendment, which the adapter never sends. A file
+// grant root is not a target path.
 func commandProposal(raw json.RawMessage, digest string) (wire.ActionProposal, bool) {
 	var p struct {
 		Command       string            `json:"command"`
@@ -1155,15 +1199,93 @@ func commandProposal(raw json.RawMessage, digest string) (wire.ActionProposal, b
 		Approval      *string           `json:"approvalId"`
 		Network       *json.RawMessage  `json:"networkApprovalContext"`
 		Additional    *json.RawMessage  `json:"additionalPermissions"`
-		ExecPolicy    *json.RawMessage  `json:"proposedExecpolicyAmendment"`
 		NetworkPolicy []json.RawMessage `json:"proposedNetworkPolicyAmendments"`
 	}
 	if json.Unmarshal(raw, &p) != nil || (p.Kind != "" && p.Kind != "command") ||
-		p.Approval != nil || p.Network != nil || p.Additional != nil || p.ExecPolicy != nil || len(p.NetworkPolicy) != 0 {
+		p.Approval != nil || p.Network != nil || p.Additional != nil || len(p.NetworkPolicy) != 0 {
 		return wire.ActionProposal{}, false
 	}
 	proposal := wire.ActionProposal{Action: "process.exec", Command: p.Command, CWD: p.CWD, EvidenceDigest: digest}
 	return proposal, proposal.Validate() == nil
+}
+
+// fileProposal binds a file-change approval to the one path its item writes.
+// Codex 0.165.0 puts the paths and diffs in the item it starts before the
+// callback, not in the callback, so the evidence digest covers both. A grant
+// root, an item not seen, more than one path, a move or a path that is not
+// absolute cannot be shown as one exact path.
+func fileProposal(params, changes json.RawMessage) (wire.ActionProposal, bool) {
+	var callback struct {
+		GrantRoot *string `json:"grantRoot"`
+	}
+	var list []struct {
+		Path string `json:"path"`
+		Kind struct {
+			Type     string  `json:"type"`
+			MovePath *string `json:"move_path"`
+		} `json:"kind"`
+	}
+	if changes == nil || json.Unmarshal(params, &callback) != nil || callback.GrantRoot != nil ||
+		json.Unmarshal(changes, &list) != nil || len(list) != 1 || list[0].Kind.MovePath != nil ||
+		!strings.HasPrefix(list[0].Path, "/") {
+		return wire.ActionProposal{}, false
+	}
+	switch list[0].Kind.Type {
+	case "add", "delete", "update":
+	default:
+		return wire.ActionProposal{}, false
+	}
+	evidence, err := json.Marshal(map[string]json.RawMessage{"approval": params, "changes": changes})
+	if err != nil {
+		return wire.ActionProposal{}, false
+	}
+	digest, err := canonicalHash(evidence)
+	if err != nil {
+		return wire.ActionProposal{}, false
+	}
+	proposal := wire.ActionProposal{Action: "fs.write", Path: list[0].Path, EvidenceDigest: digest}
+	return proposal, proposal.Validate() == nil
+}
+
+// trackFileChange keeps a file-change item's changes from its start to its
+// completion. Codex decides the item's approval in between.
+func (a *Adapter) trackFileChange(method, thread string, raw json.RawMessage) {
+	if method != "item/started" && method != "item/completed" {
+		return
+	}
+	var item struct {
+		Type    string          `json:"type"`
+		ID      string          `json:"id"`
+		Changes json.RawMessage `json:"changes"`
+	}
+	if json.Unmarshal(raw, &item) != nil || item.Type != "fileChange" || item.ID == "" {
+		return
+	}
+	a.changesMu.Lock()
+	defer a.changesMu.Unlock()
+	if method == "item/completed" || item.Changes == nil {
+		delete(a.fileChanges, thread+"\x00"+item.ID)
+		return
+	}
+	a.fileChanges[thread+"\x00"+item.ID] = item.Changes
+}
+
+func (a *Adapter) fileChange(thread, item string) json.RawMessage {
+	a.changesMu.Lock()
+	defer a.changesMu.Unlock()
+	return a.fileChanges[thread+"\x00"+item]
+}
+
+// forgetFileChanges drops a finished turn's items, whether or not Codex
+// completed each of them.
+func (a *Adapter) forgetFileChanges(thread string) {
+	a.changesMu.Lock()
+	defer a.changesMu.Unlock()
+	for key := range a.fileChanges {
+		if strings.HasPrefix(key, thread+"\x00") {
+			delete(a.fileChanges, key)
+		}
+	}
 }
 
 func (a *Adapter) bindObservedTurn(op journal.Operation, turn string) (journal.Operation, error) {
