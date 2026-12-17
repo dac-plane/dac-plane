@@ -76,7 +76,10 @@ matching capability:
 - `sources.mediated` for a runtime whose hosted model tools are off and whose commands run in an environment;
 - `network.none` for an environment without network access.
 
-Neither alone is enough. When a qualification probes the channel, its result is recorded with it. Closing a channel
+Neither alone is enough. When a qualification probes the channel, its result is recorded with it. The E2B adapter
+already creates sandboxes with internet access off and all outbound traffic denied, and its live qualification
+(`adapters/e2b/qualification_test.go`) fails unless an egress probe from the sandbox is blocked. So E2B can offer
+`network.none` with a probe as soon as the capability exists. Closing a channel
 only removes that channel from the unknown list; it never removes the brief or sandbox reads.
 
 The runtime host's egress has no capability yet. Until #220 makes it enforceable and probeable, it stays unknown. An
@@ -102,7 +105,8 @@ posting to an external service.
 A read's input still leaves the tenant: a search query, a URL or a lookup key can carry what the attempt has seen. After
 observed exposure that is the usual way data is taken out, so `on_observed` applies to every connector call of its
 action class, reads included. `on_unknown` applies to every call except a read. A call counts as a read only when its
-connector declares the tool `read_only` and the tenant policy also lists the action class as a read. Either one alone
+connector declares the tool `read_only` (the existing `read_only` field of a connector tool, which the GitHub adapter
+already sets) and the tenant policy also lists the action class as a read. Either one alone
 is not enough, and a tool that is not listed counts as effectful. The connector's flag is a hint shown to whoever edits
 the policy; on its own it never exempts a call.
 
@@ -187,7 +191,8 @@ and counts, never result content.
   and records nothing.
 - The adapter kit gains `sources.mediated` for runtimes and `network.none` for environments in a minor version. For an
   adapter on an earlier kit, those channels stay unknown.
-- The Codex adapter can offer `sources.mediated` only after #215 and #216.
+- The Codex adapter can offer `sources.mediated` only after #215 and #216. The E2B adapter can offer `network.none`
+  at once, backed by its existing egress probe.
 - The Surface API's connector-call proposal gains the exposure reasons. Task submission gains an optional
   `external_content` flag, which can only add exposure. Both are additions, so the API stays v1.
 - Both rules default to `monitor`, so adopting this decision changes no call.
