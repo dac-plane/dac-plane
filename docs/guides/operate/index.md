@@ -89,8 +89,13 @@ pilot up -d --wait --force-recreate --no-deps artifact-store artifact-store-seaw
 Artifact uploads and downloads fail while they restart.
 
 Before the migration, roll back by restoring the previous digests against the unchanged schema. A rollback to a
-release from before the runtime adapter was confined also needs that release's `compose.pilot.yaml`: its adapter image
-has no egress proxy. After it, a binary
+release from before the runtime adapter was confined also needs that release's `compose.pilot.yaml`, because its
+adapter image has no egress proxy. With that file back, recreate the services it changes and remove `runtime-egress`:
+
+```sh
+pilot up -d --wait --force-recreate --no-deps --remove-orphans dac-plane artifact-store artifact-store-seaweedfs
+pilot up -d --wait --force-recreate --no-deps artifact-adapter e2b-adapter codex-adapter
+``` After it, a binary
 rollback is safe only while the schema is inside the older release's range; check with `migrate status` first.
 `migrate down-to` refuses a downgrade that would discard recorded evidence. That refusal is a stop condition, not a
 prompt to delete data.
