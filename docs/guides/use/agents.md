@@ -55,8 +55,9 @@ Each revision is kept: `GET /agents/{agent}/revisions/{revision}` reads the prof
 `revision` counts profile changes and `version` counts every change, so suspending, resuming and retiring advance
 `version` alone.
 
-`POST /agents/{agent}/suspend`, with `If-Match`, stops new tasks from being delegated to the agent until it is
-resumed. Work already accepted continues; its card and existing tasks stay served. A suspended agent keeps its name,
+`POST /agents/{agent}/suspend`, with `If-Match`, stops new tasks from being delegated to the agent, and new
+connection grants to the agent or to one of its tasks, until it is resumed. Work already accepted continues; its
+card and existing tasks stay served. A suspended agent keeps its name,
 and it can still be revised. `POST /agents/{agent}/resume` admits new delegation again.
 
 `POST /agents/{agent}/retire`, with `If-Match`, stops new tasks from being delegated to the agent. Its revisions and

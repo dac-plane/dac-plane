@@ -389,7 +389,7 @@ func problemFor(err error) Problem {
 	case errors.Is(err, application.ErrUnknownTool):
 		return newProblem(http.StatusUnprocessableEntity, "unknown-tool", "The connector offers no such tool", "")
 	case errors.Is(err, application.ErrGrantTarget):
-		return newProblem(http.StatusUnprocessableEntity, "invalid-grant-target", "The grant names no usable agent or task", "A grant names an active agent, or a task the connection's owner owns.")
+		return newProblem(http.StatusUnprocessableEntity, "invalid-grant-target", "The grant names no usable agent or task", "A grant names an active agent, or a task the connection's owner owns whose agent, if any, is active.")
 	case errors.Is(err, application.ErrSchemaUnavailable):
 		return newProblem(http.StatusServiceUnavailable, "not-migrated", "Not available until the database is migrated", "")
 	case errors.Is(err, application.ErrInvalidCommand), errors.Is(err, lifecycle.ErrInvalid), errors.Is(err, identity.ErrInvalid):

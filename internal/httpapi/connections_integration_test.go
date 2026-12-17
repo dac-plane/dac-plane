@@ -188,3 +188,49 @@ func (r reply) want(t *testing.T, status int) {
 		t.Fatalf("status = %d, want %d: %s", r.status, status, r.body)
 	}
 }
+
+// TestSurfaceGrantsRefusedForASuspendedAgentsWork covers ADR-0030: a suspended
+// agent accepts no new connection grant, whether the grant names the agent or
+// one of its tasks (#219). Resuming the agent accepts grants again.
+func TestSurfaceGrantsRefusedForASuspendedAgentsWork(t *testing.T) {
+	peer := &connectionPeer{status: contracts.AuthorizationPending}
+	s := newSurfaceWith(t, httpapi.Options{Connectors: connectionPorts{peer}})
+	s.registerRuntime(t)
+	s.seed(t, func(u *store.UnitOfWork) error {
+		return store.PutProviderRegistration(s.ctx, u, contracts.ProviderRegistration{Tenant: s.tenant, Provider: s.provider, Role: contracts.RoleConnector, UpdatedAt: s.at})
+	})
+	created := decodeInto[httpapi.ConnectionCreatedBody](t, s.do(t, call{method: "POST", path: "/connections", as: "owner", key: "create", body: httpapi.ConnectionRequest{Provider: s.provider, Name: "My account"}}), 201)
+	path := "/connections/" + created.Connection.ID.String()
+	peer.mu.Lock()
+	peer.status = contracts.AuthorizationAuthorized
+	peer.mu.Unlock()
+	if c := decodeInto[lifecycle.Connection](t, s.do(t, call{method: "POST", path: path + "/complete", as: "owner", key: "complete", ifMatch: `"1"`, body: httpapi.CompleteConnectionRequest{Confirmation: strings.Repeat("p", 32)}}), 200); c.State != lifecycle.ConnectionActive {
+		t.Fatalf("connection: %+v", c)
+	}
+
+	agent := decodeInto[lifecycle.Agent](t, s.do(t, call{method: "POST", path: "/agents", as: "owner", key: "agent", body: httpapi.AgentCreateRequest{AgentRequest: s.agentBody("Coder")}}), 201)
+	submit := s.submitBody()
+	submit.Agent, submit.Provider, submit.EnvironmentProvider = agent.ID, ids.ProviderID{}, ids.ProviderID{}
+	task := decodeInto[httpapi.SubmissionBody](t, s.do(t, call{method: "POST", path: "/tasks", as: "owner", key: "task", body: submit}), 201)
+	expires := time.Now().UTC().Add(time.Hour).Truncate(time.Microsecond)
+	toAgent := httpapi.ConnectionGrantRequest{Agent: agent.ID, Tools: []string{"read_issue"}, Permission: identity.PermissionAlways, CallLimit: 5, ExpiresAt: expires}
+	toTask := httpapi.ConnectionGrantRequest{Task: task.Task.ID, Tools: []string{"read_issue"}, Permission: identity.PermissionAlways, CallLimit: 5, ExpiresAt: expires}
+	grant := func(key string, terms httpapi.ConnectionGrantRequest) reply {
+		return s.do(t, call{method: "POST", path: path + "/grants", as: "owner", key: key, body: terms})
+	}
+	grant("agent-active", toAgent).want(t, 201)
+	grant("task-active", toTask).want(t, 201)
+
+	agentPath := "/agents/" + agent.ID.String()
+	s.do(t, call{method: "POST", path: agentPath + "/suspend", as: "owner", key: "suspend", ifMatch: `"1"`, body: struct{}{}}).want(t, 200)
+	if got := problemType(t, grant("agent-suspended", toAgent), 422); got != "invalid-grant-target" {
+		t.Fatalf("agent-scoped grant for a suspended agent = %s", got)
+	}
+	if got := problemType(t, grant("task-suspended", toTask), 422); got != "invalid-grant-target" {
+		t.Fatalf("task-scoped grant for a suspended agent's task = %s", got)
+	}
+
+	s.do(t, call{method: "POST", path: agentPath + "/resume", as: "owner", key: "resume", ifMatch: `"2"`, body: struct{}{}}).want(t, 200)
+	grant("agent-resumed", toAgent).want(t, 201)
+	grant("task-resumed", toTask).want(t, 201)
+}
