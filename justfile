@@ -417,6 +417,97 @@ check-pilot-compose:
     sh -n deploy/compose/configure-pilot.sh
     echo "pilot overlay is production-shaped"
 
+# The runtime adapter's confinement, live (#220): the pilot overlay's networks,
+# egress proxy and runtime adapter, in their released image, with the real
+# artifact store and TLS stand-ins for dac-plane and every destination outside
+# the stack. Nothing leaves the host. The project is removed afterwards.
+[doc('Check the pilot runtime adapter is confined (needs Docker and OpenSSL)')]
+[group('test')]
+check-pilot-egress:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    work=.work/pilot-egress
+    rm -rf "$work" && mkdir -p "$work/check"
+    check="$PWD/$work/check"
+    image=dac-codex-adapter:egress-check
+    docker buildx build --load --target dac-codex-adapter -t "$image" .
+    arch=$(docker image inspect "$image" | jq -er '.[0].Architecture')
+    (cd {{ codex_adapter_dir }} && CGO_ENABLED=0 GOOS=linux GOARCH="$arch" go test -c -tags=egressstack -o "$check/egress.test" ./egress)
+    # One certificate, from a throwaway CA, for every stand-in and the artifact store.
+    openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=egress-check-ca -addext basicConstraints=critical,CA:TRUE -addext keyUsage=critical,keyCertSign -keyout "$work/ca.key" -out "$check/ca.crt" 2>/dev/null
+    openssl req -newkey rsa:2048 -nodes -subj /CN=egress-check -keyout "$check/tls.key" -out "$work/tls.csr" 2>/dev/null
+    openssl x509 -req -in "$work/tls.csr" -CA "$check/ca.crt" -CAkey "$work/ca.key" -CAcreateserial -days 1 -out "$check/tls.crt" -extfile <(printf 'subjectAltName=DNS:dac-plane,DNS:artifact-store,DNS:issuer.egress-check,DNS:model.egress-check,DNS:8765-sandbox1.sandbox.egress-check,DNS:elsewhere.egress-check,DNS:sandbox1.sandbox.egress-check,DNS:8765-sandbox1.elsewhere.egress-check\nextendedKeyUsage=serverAuth\n') 2>/dev/null
+    chmod 0644 "$check/tls.key"
+    printf 'egress-check-only\n' >"$work/secret"
+    printf '{"identities":[{"name":"operator","credentials":[{"accessKey":"dac-operator","secretKey":"egress-check-only"}],"actions":["Admin","Read","Write","List"]}]}\n' >"$work/s3-identities.json"
+    for name in DAC_IDENTITY_CONFIG_FILE DAC_POSTGRES_MIGRATE_PASSWORD_FILE DAC_POSTGRES_SERVE_PASSWORD_FILE DAC_MIGRATE_DATABASE_URL_FILE DAC_SERVE_DATABASE_URL_FILE DAC_RUNTIME_CLIENT_SECRET_FILE DAC_ENVIRONMENT_CLIENT_SECRET_FILE DAC_ARTIFACT_CLIENT_SECRET_FILE DAC_ENVIRONMENT_ATTACH_KEY_FILE DAC_CODEX_API_KEY_FILE DAC_E2B_API_KEY_FILE DAC_S3_OPERATOR_SECRET_FILE DAC_S3_ADAPTER_SECRET_FILE; do export "$name=$PWD/$work/secret"; done
+    export DAC_TLS_CERT_FILE="$check/tls.crt" DAC_TLS_KEY_FILE="$check/tls.key" DAC_TRUST_BUNDLE_FILE="$check/ca.crt" DAC_S3_IDENTITIES_FILE="$PWD/$work/s3-identities.json" EGRESS_CHECK_DIR="$check"
+    for name in DAC_PLANE_IMAGE DAC_CODEX_ADAPTER_IMAGE DAC_E2B_ADAPTER_IMAGE DAC_S3_ADAPTER_IMAGE; do export "$name=$image"; done
+    for name in DAC_RUNTIME_CLIENT_ID DAC_ENVIRONMENT_CLIENT_ID DAC_ARTIFACT_CLIENT_ID DAC_RUNTIME_PROVIDER_ID DAC_ENVIRONMENT_PROVIDER_ID DAC_ARTIFACT_PROVIDER_ID DAC_CODEX_MODEL_PROVIDER DAC_CODEX_MODEL DAC_E2B_TEMPLATE_ID; do export "$name=egress-check"; done
+    export DAC_ADAPTER_TOKEN_URL=https://issuer.egress-check:8443/token DAC_CODEX_BASE_URL=https://model.egress-check/v1 DAC_E2B_DOMAIN=sandbox.egress-check
+    cat >"$work/compose.check.yaml" <<'YAML'
+    # Stand-ins for the live egress check; nothing here is deployed.
+    x-stand-in: &stand-in
+      entrypoint: ["/check/egress.test", "-test.run=^TestStackStandIn$", "-test.timeout=30m"]
+      volumes:
+        - "${EGRESS_CHECK_DIR}:/check:ro"
+    services:
+      dac-plane:
+        <<: *stand-in
+        command: !reset []
+        environment:
+          DAC_EGRESS_CHECK_LISTEN: ":9443,:8443"
+        healthcheck: !reset null
+        ports: !reset []
+      # Every destination outside the stack, on the default network only.
+      outside:
+        <<: *stand-in
+        image: ${DAC_CODEX_ADAPTER_IMAGE}
+        environment:
+          DAC_EGRESS_CHECK_LISTEN: ":443,:8443"
+        read_only: true
+        networks:
+          default:
+            aliases: [issuer.egress-check, model.egress-check, 8765-sandbox1.sandbox.egress-check, elsewhere.egress-check, sandbox1.sandbox.egress-check, 8765-sandbox1.elsewhere.egress-check]
+    YAML
+    compose=(docker compose -p dac-egress-check -f deploy/compose/compose.yaml -f deploy/compose/compose.pilot.yaml -f "$work/compose.check.yaml")
+    cleanup() { code=$?; if (( code != 0 )); then "${compose[@]}" logs --no-color --tail=100 || true; fi; "${compose[@]}" down -v --remove-orphans >/dev/null 2>&1 || true; exit "$code"; }
+    trap cleanup EXIT
+    fail() { echo "pilot egress: $1" >&2; exit 1; }
+    logged() { for _ in $(seq 60); do "${compose[@]}" logs --no-color "$1" 2>/dev/null | grep -Eq "$2" && return 0; sleep 1; done; fail "$1 never logged $2"; }
+    "${compose[@]}" down -v --remove-orphans >/dev/null 2>&1
+    "${compose[@]}" run --rm --no-deps codex-init
+    "${compose[@]}" up -d --wait --no-deps outside dac-plane artifact-store artifact-store-seaweedfs runtime-egress
+    logged outside 'stand-in ready'
+    logged dac-plane 'stand-in ready'
+    logged runtime-egress '"egress proxy listening"'
+    outside=$(docker inspect -f '{{{{ (index .NetworkSettings.Networks "dac-egress-check_default").IPAddress }}' "$("${compose[@]}" ps -q outside)")
+    probe() { "${compose[@]}" run --rm --no-deps -v "$check:/check:ro" -e DAC_EGRESS_CHECK_OUTSIDE="$outside" --entrypoint /check/egress.test "$1" -test.run "$2" -test.v; }
+    probe codex-adapter '^TestStackRuntimeAdapterIsConfined$'
+    probe e2b-adapter '^TestStackOtherAdaptersAreNotConfined$'
+    probe artifact-adapter '^TestStackOtherAdaptersAreNotConfined$'
+    # The adapter itself: its token through the proxy, its connection to dac-plane direct.
+    "${compose[@]}" up -d --no-deps codex-adapter
+    logged outside 'issuer.egress-check:8443: issued a token'
+    logged dac-plane 'GET .* with the issued token'
+    logged runtime-egress '"egress tunnel opened","destination":"issuer.egress-check:8443"'
+    # A setting the proxy cannot read exactly stops it before it listens.
+    refused() {
+      local id status logs
+      id=$("${compose[@]}" run -d --no-deps -e "$1" runtime-egress)
+      for _ in $(seq 30); do [[ "$(docker inspect -f '{{{{.State.Status}}' "$id")" == exited ]] && break; sleep 1; done
+      status=$(docker inspect -f '{{{{.State.Status}} {{{{.State.ExitCode}}' "$id")
+      logs=$(docker logs "$id" 2>&1)
+      docker rm -f "$id" >/dev/null
+      [[ "$status" == "exited 1" ]] || fail "the proxy did not stop with $1"
+      grep -qF -- "$2" <<<"$logs" || fail "the proxy did not name the setting in $1"
+    }
+    refused 'DAC_CODEX_EXEC_SERVER_URL=wss://{resource}.e2b.app' 'must hold {resource}'
+    refused 'DAC_CODEX_BASE_URL=' 'DAC_CODEX_BASE_URL is required'
+    refused 'DAC_ADAPTER_TOKEN_URL=http://issuer.egress-check:8443/token' 'DAC_ADAPTER_TOKEN_URL must be a URL'
+    "${compose[@]}" logs --no-color runtime-egress >"$work/runtime-egress.log"
+    echo "pilot runtime adapter is confined"
+
 # The artifact store profile needs no provider secret. The simulated runtime
 # uploads through the S3 adapter's presigned HTTPS capability, so the deployed
 # lifecycle commits real bytes to SeaweedFS. It also checks that only HTTPS is
