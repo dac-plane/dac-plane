@@ -116,8 +116,10 @@ func TestTenantRateSharesTheReplicaCapFairly(t *testing.T) {
 		}
 	}
 	// The cap of 8 is spent. The late tenant's fair share is 8/3 = 2.
-	if !r.allow(late, now) || !r.allow(late, now) {
-		t.Fatal("a tenant under its fair share was locked out by tenants that spent the cap")
+	for range 2 {
+		if !r.allow(late, now) {
+			t.Fatal("a tenant under its fair share was locked out by tenants that spent the cap")
+		}
 	}
 	if r.allow(late, now) {
 		t.Fatal("a tenant was admitted past its fair share of a spent cap")
@@ -144,14 +146,18 @@ func TestSlotPoolKeepsATenantToItsShare(t *testing.T) {
 		tenants[i], _ = newIDs(t)
 	}
 	a, b, c := tenants[0], tenants[1], tenants[2]
-	if !p.tryAcquire(a) || !p.tryAcquire(a) {
-		t.Fatal("tenant a refused within its share")
+	for range 2 {
+		if !p.tryAcquire(a) {
+			t.Fatal("tenant a refused within its share")
+		}
 	}
 	if p.tryAcquire(a) {
 		t.Fatal("tenant a took more than its share")
 	}
-	if !p.tryAcquire(b) || !p.tryAcquire(b) {
-		t.Fatal("tenant b refused while tenant a held its share")
+	for range 2 {
+		if !p.tryAcquire(b) {
+			t.Fatal("tenant b refused while tenant a held its share")
+		}
 	}
 	if p.tryAcquire(c) {
 		t.Fatal("tenant c acquired past the global cap")
