@@ -10,7 +10,6 @@ import (
 	"mime"
 	"net/http"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/dac-plane/dac-plane/internal/application"
@@ -26,22 +25,21 @@ const ProtocolVersion = "2025-06-18"
 const ApprovalWait = 2 * time.Minute
 
 type Gateway struct {
-	pool       *pgxpool.Pool
-	ports      application.ConnectorPorts
-	tokens     *Tokens
-	wake       func()
-	logger     *slog.Logger
-	slots      chan struct{}
-	rateMu     sync.Mutex
-	rateSecond int64
-	rateCount  int
+	pool   *pgxpool.Pool
+	ports  application.ConnectorPorts
+	tokens *Tokens
+	wake   func()
+	logger *slog.Logger
+	slots  *slotPool
+	rate   *tenantRate
 }
 
 func New(pool *pgxpool.Pool, ports application.ConnectorPorts, tokens *Tokens, wake func(), logger *slog.Logger) (*Gateway, error) {
 	if pool == nil || ports == nil || tokens == nil || logger == nil {
 		return nil, errors.New("gateway dependencies are required")
 	}
-	return &Gateway{pool: pool, ports: ports, tokens: tokens, wake: wake, logger: logger, slots: make(chan struct{}, 64)}, nil
+	return &Gateway{pool: pool, ports: ports, tokens: tokens, wake: wake, logger: logger,
+		slots: newSlotPool(globalSlots, tenantSlots), rate: newTenantRate(requestsPerTenant, requestsPerReplica)}, nil
 }
 
 type rpcRequest struct {
@@ -72,10 +70,9 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "origin is not allowed", 403)
 		return
 	}
-	if !g.allowRequest() {
-		http.Error(w, "gateway request rate exceeded", 429)
-		return
-	}
+	// The token is a MAC checked without the database, so it is verified
+	// before any budget is charged: a request without a valid token never
+	// uses a tenant's rate or slots.
 	auth := r.Header.Get("Authorization")
 	if !strings.HasPrefix(auth, "Bearer ") {
 		http.Error(w, "gateway token required", 401)
@@ -84,6 +81,10 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	tenant, attempt, err := g.tokens.Verify(strings.TrimPrefix(auth, "Bearer "))
 	if err != nil {
 		http.Error(w, "invalid gateway token", 401)
+		return
+	}
+	if !g.rate.allow(tenant, time.Now()) {
+		http.Error(w, "gateway request rate exceeded", 429)
 		return
 	}
 	if _, err = application.ConnectorAttempt(r.Context(), g.pool, tenant, attempt); err != nil {
@@ -108,13 +109,11 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "accept JSON and event-stream", 406)
 		return
 	}
-	select {
-	case g.slots <- struct{}{}:
-		defer func() { <-g.slots }()
-	default:
+	if !g.slots.tryAcquire(tenant) {
 		http.Error(w, "gateway is busy", 429)
 		return
 	}
+	defer g.slots.release(tenant)
 	var req rpcRequest
 	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10))
 	if decoder.Decode(&req) != nil {
@@ -299,19 +298,4 @@ func (g *Gateway) call(ctx context.Context, tenant ids.TenantID, attempt ids.Att
 // audit, event, task brief or provider error message.
 func (t *Tokens) Access(url string, tenant ids.TenantID, attempt ids.AttemptID) *contracts.GatewayAccess {
 	return &contracts.GatewayAccess{URL: url, Token: t.Issue(tenant, attempt)}
-}
-
-func (g *Gateway) allowRequest() bool {
-	g.rateMu.Lock()
-	defer g.rateMu.Unlock()
-	now := time.Now().Unix()
-	if g.rateSecond != now {
-		g.rateSecond = now
-		g.rateCount = 0
-	}
-	if g.rateCount >= 100 {
-		return false
-	}
-	g.rateCount++
-	return true
 }

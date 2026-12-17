@@ -84,5 +84,13 @@ internet access. Configure this in your deployment firewall or egress proxy.
 Before onboarding employees, verify that an agent can use GitHub through its
 grant and that a direct GitHub request from the runtime host is blocked.
 
+Each dac-plane replica limits connector calls per tenant: 100 gateway requests
+per second out of 400 for the replica, and 16 calls open at once out of 64.
+When the replica's requests are spent, each tenant is still admitted up to its
+fair share of them, so other tenants cannot lock it out. A call waiting
+for an approval holds its place. A request without a valid gateway token is
+refused before it counts, so it cannot use a tenant's limits. When a limit is
+reached the gateway answers `429`, and the call can be retried.
+
 Product teams implementing these screens can use the
 [connections and grants API reference](surface-api.md#connections-and-grants).
