@@ -1,5 +1,26 @@
 # Changelog
 
+## [0.8.0](https://github.com/dac-plane/dac-plane/compare/v0.7.0...v0.8.0) (2026-12-18)
+
+
+### ⚠ BREAKING CHANGES
+
+* **codex:** refuse local command execution unless it is allowed ([#233](https://github.com/dac-plane/dac-plane/issues/233))
+
+### Features
+
+* **adr:** seal connector approvals with RFC 3161 timestamps ([#221](https://github.com/dac-plane/dac-plane/issues/221)) ([444011b](https://github.com/dac-plane/dac-plane/commit/444011b93fc4c958357411c769ef618a62d30ea6))
+* **deploy:** confine the pilot's runtime adapter to its configured destinations ([#232](https://github.com/dac-plane/dac-plane/issues/232)) ([b39f7ee](https://github.com/dac-plane/dac-plane/commit/b39f7ee5bca8f49f74727d29dd415c4305a4334c)), closes [#220](https://github.com/dac-plane/dac-plane/issues/220)
+
+
+### Bug Fixes
+
+* **agents:** refuse task-scoped connection grants for a suspended agent's tasks ([#231](https://github.com/dac-plane/dac-plane/issues/231)) ([11d1a09](https://github.com/dac-plane/dac-plane/commit/11d1a09ccd3ca402e0540517b02b725f7fd8f1b6))
+* **approvals:** approve runtime actions only with a readable proposal ([#228](https://github.com/dac-plane/dac-plane/issues/228)) ([ae52f0e](https://github.com/dac-plane/dac-plane/commit/ae52f0e5486908b9b885063410c466f6d790d11e))
+* **codex:** describe or decline every runtime approval ([#222](https://github.com/dac-plane/dac-plane/issues/222)) ([d3fe409](https://github.com/dac-plane/dac-plane/commit/d3fe4093dbbb13f0040dfca342959b78150fe398))
+* **codex:** refuse local command execution unless it is allowed ([#233](https://github.com/dac-plane/dac-plane/issues/233)) ([a1afec4](https://github.com/dac-plane/dac-plane/commit/a1afec49a06dc9a7cf001f2a294313525d84682a)), closes [#216](https://github.com/dac-plane/dac-plane/issues/216)
+* **codex:** turn off Codex's hosted web search ([#230](https://github.com/dac-plane/dac-plane/issues/230)) ([d81be24](https://github.com/dac-plane/dac-plane/commit/d81be24bc702f75bc24954917c64e00983c0a200)), closes [#215](https://github.com/dac-plane/dac-plane/issues/215)
+
 ## [0.7.0](https://github.com/dac-plane/dac-plane/compare/v0.6.0...v0.7.0) (2026-12-04)
 
 
