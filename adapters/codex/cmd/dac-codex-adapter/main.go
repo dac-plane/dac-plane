@@ -94,6 +94,10 @@ func run() error {
 	if (execServerURL == "") != (attachKeyFile == "") {
 		return errors.New("DAC_CODEX_EXEC_SERVER_URL and DAC_ENVIRONMENT_ATTACH_KEY_FILE must be set together")
 	}
+	localExec, err := localExecution(execServerURL, strings.TrimSpace(os.Getenv("DAC_CODEX_ALLOW_LOCAL_EXEC")))
+	if err != nil {
+		return err
+	}
 	var attachKey []byte
 	if attachKeyFile != "" {
 		value, err := readSecret(attachKeyFile)
@@ -107,6 +111,9 @@ func run() error {
 		return fmt.Errorf("Codex app-server must be exactly %s", codex.AppServerVersion)
 	}
 	logger := slog.New(slog.NewJSONHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelInfo}))
+	if localExec {
+		logger.Warn("agent commands run in the adapter's own container; DAC_CODEX_ALLOW_LOCAL_EXEC is for development only")
+	}
 	native, err := appserver.Start(ctx, appserver.Config{Binary: binary, Home: home, Provider: modelProvider, Model: model, BaseURL: baseURL, APIKeyEnv: "DAC_CODEX_PROVIDER_API_KEY", APIKey: apiKey, Logger: logger, RemoteOnly: execServerURL != ""})
 	if err != nil {
 		return err
@@ -191,6 +198,24 @@ func clientForTLS(tlsConfig *tls.Config) *http.Client {
 	}
 	return &http.Client{Transport: transport, Timeout: 30 * time.Second}
 }
+
+// localExecution reports whether Codex runs agent commands in this container.
+// Without an exec-server it would, beside the adapter's credentials and state,
+// so that needs an explicit development setting. With one, local execution is
+// off whatever the setting says (ADR-0016).
+func localExecution(execServerURL, allow string) (bool, error) {
+	switch allow {
+	case "true":
+		return execServerURL == "", nil
+	case "", "false":
+		if execServerURL == "" {
+			return false, errors.New("DAC_CODEX_EXEC_SERVER_URL is not set: set it and DAC_ENVIRONMENT_ATTACH_KEY_FILE to run agent commands in the environment, or set DAC_CODEX_ALLOW_LOCAL_EXEC=true to run them in this container, for development only")
+		}
+		return false, nil
+	}
+	return false, errors.New("DAC_CODEX_ALLOW_LOCAL_EXEC must be true or false")
+}
+
 func adapterTLS() (*tls.Config, error) {
 	path := strings.TrimSpace(os.Getenv("DAC_ADAPTER_CA_FILE"))
 	if path == "" {

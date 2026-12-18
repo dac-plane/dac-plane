@@ -15,10 +15,12 @@ mode-`0600` bbolt database under the configured Codex home.
 Every setting the executable reads is in the [configuration reference](../../docs/guides/reference/configuration.md#dac-codex-adapter), with the
 [settings every adapter shares](../../docs/guides/reference/configuration.md#every-adapter).
 
-Commands run beside the adapter unless `DAC_CODEX_EXEC_SERVER_URL` and `DAC_ENVIRONMENT_ATTACH_KEY_FILE` are both set,
-and then only in the environment assigned to the Attempt
+Commands run only in the environment assigned to the Attempt when `DAC_CODEX_EXEC_SERVER_URL` and
+`DAC_ENVIRONMENT_ATTACH_KEY_FILE` are both set
 ([ADR-0016](../../docs/adr/0016-run-agent-commands-inside-the-environment.md)); `DAC_CODEX_WORKSPACE` is then a path
-inside the environment. Credentials are read from files, passed only in the child process environment
+inside the environment. Without them the adapter refuses to start unless `DAC_CODEX_ALLOW_LOCAL_EXEC=true`, which runs
+commands in the adapter's own container, beside its credentials and state, and logs a warning. That is for
+development and the qualification profile only. Credentials are read from files, passed only in the child process environment
 and redacted from app-server stderr.
 
 Run as `dac-codex-adapter egress-proxy`, the same executable is the runtime host's egress proxy (#220). It listens on

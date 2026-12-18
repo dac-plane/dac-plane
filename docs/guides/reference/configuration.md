@@ -81,6 +81,7 @@ only to the hosts and ports they name ([Deploy](../deploy/index.md#runtime-confi
 | `DAC_CODEX_API_KEY_FILE` | yes | | File holding the model provider's API key. |
 | `DAC_CODEX_EXEC_SERVER_URL` | with the next | | Runs agent commands inside the environment: the exec-server address of a provisioned resource, with `{resource}` standing for its identifier. Set it together with `DAC_ENVIRONMENT_ATTACH_KEY_FILE`, or neither. |
 | `DAC_ENVIRONMENT_ATTACH_KEY_FILE` | with the previous | | File holding the key shared with the environment adapter, which lets this adapter attach to the resource's exec-server. |
+| `DAC_CODEX_ALLOW_LOCAL_EXEC` | unless the previous two are set | `false` | `true` runs agent commands in the adapter's own container, beside its credentials and state, when no exec-server is set. For development only: the adapter logs a warning. Without it, or `DAC_CODEX_EXEC_SERVER_URL`, the adapter refuses to start. Ignored when `DAC_CODEX_EXEC_SERVER_URL` is set. |
 
 The adapter turns off Codex's hosted web search, `web_search = "disabled"`. It does this when it launches the
 app-server and again on every thread it starts or resumes, and there is no setting to turn it back on. Left unset, the
