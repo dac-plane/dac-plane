@@ -51,9 +51,10 @@ var (
 	ErrAuthorizationFailed = errors.New("the connection's consent failed")
 	// ErrUnknownTool reports a grant naming a tool its connector does not offer.
 	ErrUnknownTool = errors.New("the connector offers no tool of that name")
-	// ErrGrantTarget reports a grant naming an agent that is not active or a
-	// task the connection's owner does not own.
-	ErrGrantTarget = errors.New("a grant names an active agent of the tenant or a task its connection's owner owns")
+	// ErrGrantTarget reports a grant naming an agent that is not active, a task
+	// the connection's owner does not own, or a task delegated to an agent that
+	// is not active.
+	ErrGrantTarget = errors.New("a grant names an active agent of the tenant or a task its connection's owner owns whose agent, if any, is active")
 )
 
 // ConnectorPorts resolves a provider's connector port on this replica, or nil
@@ -417,8 +418,10 @@ func GrantConnection(ctx context.Context, pool *pgxpool.Pool, ports ConnectorPor
 		}
 		switch {
 		case !cmd.Terms.Agent.IsZero():
-			agent, err := store.GetAgent(ctx, u.uow, principal.Tenant, cmd.Terms.Agent)
-			if errors.Is(err, store.ErrNotFound) || (err == nil && agent.State != lifecycle.AgentActive) {
+			// The share lock holds the agent's state until commit, so a
+			// concurrent suspension waits for the grant (ADR-0030).
+			agent, err := store.GetAgentForDelegation(ctx, u.uow, principal.Tenant, cmd.Terms.Agent)
+			if errors.Is(err, store.ErrNotFound) || errors.Is(err, store.ErrSchemaUnavailable) || (err == nil && agent.State != lifecycle.AgentActive) {
 				return nil, ErrGrantTarget
 			} else if err != nil {
 				return nil, err
@@ -429,6 +432,16 @@ func GrantConnection(ctx context.Context, pool *pgxpool.Pool, ports ConnectorPor
 				return nil, ErrGrantTarget
 			} else if err != nil {
 				return nil, err
+			}
+			// A grant to a delegated task reaches its agent's work, and a
+			// suspended agent accepts no new connection grant (ADR-0030).
+			if task.Agent != nil {
+				agent, err := store.GetAgentForDelegation(ctx, u.uow, principal.Tenant, task.Agent.Agent)
+				if errors.Is(err, store.ErrNotFound) || errors.Is(err, store.ErrSchemaUnavailable) || (err == nil && agent.State != lifecycle.AgentActive) {
+					return nil, ErrGrantTarget
+				} else if err != nil {
+					return nil, err
+				}
 			}
 		}
 		id, err := ids.New[ids.ConnGrant]()
