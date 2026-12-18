@@ -21,11 +21,16 @@ import (
 	"github.com/dac-plane/dac-plane/adapterkit/wire"
 	codex "github.com/dac-plane/dac-plane/adapters/codex"
 	"github.com/dac-plane/dac-plane/adapters/codex/appserver"
+	"github.com/dac-plane/dac-plane/adapters/codex/egress"
 	"github.com/dac-plane/dac-plane/adapters/codex/journal"
 )
 
 func main() {
-	if err := run(); err != nil {
+	command := run
+	if len(os.Args) == 2 && os.Args[1] == "egress-proxy" {
+		command = runEgressProxy
+	}
+	if err := command(); err != nil {
 		_, _ = fmt.Fprintf(os.Stderr, "dac-codex-adapter: %v\n", err)
 		os.Exit(1)
 	}
@@ -154,6 +159,15 @@ func run() error {
 	default:
 		return runErr
 	}
+}
+
+// runEgressProxy serves the runtime host's egress proxy (#220) from the same
+// image, allowing only the destinations the adapter's own settings name.
+func runEgressProxy() error {
+	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer cancel()
+	logger := slog.New(slog.NewJSONHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelInfo}))
+	return egress.Run(ctx, os.Getenv, logger)
 }
 
 func tokenSource(tlsConfig *tls.Config) (adapterkit.TokenSource, error) {

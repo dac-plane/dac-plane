@@ -78,9 +78,13 @@ repository from the App installation.
 
 ## Deployment controls { #runtime-network-boundary }
 
-Allow the connector to reach GitHub. Restrict the runtime host to your model
-provider and dac-plane, and keep agent commands in an environment with no
-internet access. Configure this in your deployment firewall or egress proxy.
+Allow the connector to reach GitHub. Restrict the runtime host to dac-plane
+and what its adapter needs: your model provider, the token issuer, the
+artifact store and the environment's exec-servers. Keep agent commands in an
+environment with no internet access. Configure this in your deployment
+firewall or egress proxy; the reference pilot stack
+[confines its runtime adapter](../deploy/index.md#runtime-confinement) this
+way.
 Before onboarding employees, verify that an agent can use GitHub through its
 grant and that a direct GitHub request from the runtime host is blocked.
 

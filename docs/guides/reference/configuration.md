@@ -65,6 +65,10 @@ The [A2A surface](../use/a2a-surface.md) reads these command-line flags.
 
 The agent runtime adapter for Codex. It runs a pinned Codex app-server.
 
+Run as `dac-codex-adapter egress-proxy`, the same binary is the runtime host's egress proxy. It reads
+`DAC_CODEX_BASE_URL`, `DAC_ADAPTER_TOKEN_URL` and `DAC_CODEX_EXEC_SERVER_URL`, listens on port 3128 and opens a tunnel
+only to the hosts and ports they name ([Deploy](../deploy/index.md#runtime-confinement)).
+
 | Variable | Required | Default | Meaning |
 |---|---|---|---|
 | `DAC_CODEX_APP_SERVER` | yes | | Absolute path of the Codex app-server binary. Its version must match the one the adapter was built for. |

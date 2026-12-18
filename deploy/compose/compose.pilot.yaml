@@ -9,6 +9,19 @@
 # needs: dac-plane's and artifact store's certificate issuer, and the
 # OIDC issuer's if it is private. An adapter's CA file replaces its roots for
 # dac-plane and token issuer; provider APIs keep the system roots.
+#
+# The runtime adapter is confined (#220): it is only on the internal `runtime`
+# network, where it reaches dac-plane and the artifact store, and everything
+# else goes through `runtime-egress`, which tunnels only to the destinations
+# below.
+
+# The runtime adapter's destinations outside the stack. The adapter reads them
+# to connect, and the egress proxy reads the same values to allow them.
+x-runtime-destinations: &runtime-destinations
+  DAC_ADAPTER_TOKEN_URL: ${DAC_ADAPTER_TOKEN_URL:?set DAC_ADAPTER_TOKEN_URL to the issuer token endpoint}
+  DAC_CODEX_BASE_URL: ${DAC_CODEX_BASE_URL:?set DAC_CODEX_BASE_URL}
+  DAC_CODEX_EXEC_SERVER_URL: wss://8765-{resource}.${DAC_E2B_DOMAIN:-e2b.app}
+
 services:
   migrate:
     image: ${DAC_PLANE_IMAGE:?set DAC_PLANE_IMAGE to the published image by digest}
@@ -33,6 +46,9 @@ services:
     # Surface API is published, on the address the operator chooses.
     ports: !override
       - "${DAC_SURFACE_BIND:-127.0.0.1}:${DAC_SURFACE_PORT:-8443}:8443"
+    networks:
+      - default
+      - runtime
 
   # Trusted provisioning (ADR-0007), run on demand:
   #   docker compose ... run --rm provision tenant -id ...
@@ -73,10 +89,10 @@ services:
   codex-adapter:
     image: ${DAC_CODEX_ADAPTER_IMAGE:?set DAC_CODEX_ADAPTER_IMAGE to the published image by digest}
     environment:
+      <<: *runtime-destinations
       HOME: /codex/home
       DAC_ADAPTER_URL: wss://dac-plane:9443
       DAC_ADAPTER_CA_FILE: /run/config/trust.crt
-      DAC_ADAPTER_TOKEN_URL: ${DAC_ADAPTER_TOKEN_URL:?set DAC_ADAPTER_TOKEN_URL to the issuer token endpoint}
       DAC_ADAPTER_SCOPE: ${DAC_ADAPTER_SCOPE:-dac-plane-adapters}
       DAC_ADAPTER_CLIENT_ID: ${DAC_RUNTIME_CLIENT_ID:?set DAC_RUNTIME_CLIENT_ID}
       DAC_ADAPTER_CLIENT_SECRET_FILE: /run/secrets/runtime_client_secret
@@ -86,12 +102,16 @@ services:
       DAC_CODEX_STATE: /codex/adapter.db
       # A path inside the attempt's sandbox, where every command runs.
       DAC_CODEX_WORKSPACE: /workspace
-      DAC_CODEX_EXEC_SERVER_URL: wss://8765-{resource}.${DAC_E2B_DOMAIN:-e2b.app}
       DAC_ENVIRONMENT_ATTACH_KEY_FILE: /run/secrets/environment_attach_key
       DAC_CODEX_MODEL_PROVIDER: ${DAC_CODEX_MODEL_PROVIDER:?set DAC_CODEX_MODEL_PROVIDER}
       DAC_CODEX_MODEL: ${DAC_CODEX_MODEL:?set DAC_CODEX_MODEL}
-      DAC_CODEX_BASE_URL: ${DAC_CODEX_BASE_URL:?set DAC_CODEX_BASE_URL}
       DAC_CODEX_API_KEY_FILE: /run/secrets/model_api_key
+      # The adapter and the app-server it starts reach dac-plane and the
+      # artifact store directly, and everything else through the proxy.
+      HTTPS_PROXY: http://runtime-egress:3128
+      NO_PROXY: dac-plane,artifact-store
+    networks:
+      - runtime
     configs:
       - source: trust_bundle
         target: /run/config/trust.crt
@@ -108,10 +128,26 @@ services:
         condition: service_healthy
       artifact-adapter:
         condition: service_started
+      runtime-egress:
+        condition: service_started
     read_only: true
     tmpfs:
       - /tmp
     stop_grace_period: 20s
+    restart: unless-stopped
+
+  # The runtime adapter's only way out of the stack: the adapter's own image,
+  # tunnelling only to the destinations its settings name and refusing
+  # everything else.
+  runtime-egress:
+    image: ${DAC_CODEX_ADAPTER_IMAGE:?set DAC_CODEX_ADAPTER_IMAGE to the published image by digest}
+    command: ["egress-proxy"]
+    environment:
+      <<: *runtime-destinations
+    networks:
+      - default
+      - runtime
+    read_only: true
     restart: unless-stopped
 
   e2b-adapter:
@@ -157,6 +193,9 @@ services:
     configs:
       - source: artifact_store_proxy
         target: /usr/local/etc/haproxy/haproxy.cfg
+    networks:
+      - default
+      - runtime
     read_only: true
     restart: unless-stopped
 
@@ -254,6 +293,11 @@ services:
     tmpfs:
       - /tmp
     restart: unless-stopped
+
+networks:
+  # No route out of the stack.
+  runtime:
+    internal: true
 
 volumes:
   codex-data:

@@ -18,6 +18,7 @@ availability, throughput or cost claim. [Operate](../operate/index.md) covers ru
 | dac-plane service | `dac-plane`, `migrate`, `provision` | this host |
 | Database | `postgres` | this host |
 | Runtime | `codex-adapter` (Codex app-server inside) | this host; its commands run in the sandbox |
+| Runtime egress | `runtime-egress` (the Codex adapter image) | this host; the runtime adapter's only way out |
 | Environment | `e2b-adapter` | this host; sandboxes run in E2B's cloud |
 | Artifact store | `artifact-store` (HAProxy), `artifact-store-seaweedfs`, `artifact-adapter` | this host |
 | Identity | `keycloak`, `keycloak-db` | this host |
@@ -26,6 +27,35 @@ availability, throughput or cost claim. [Operate](../operate/index.md) covers ru
 Only the Surface API (`DAC_SURFACE_BIND:DAC_SURFACE_PORT`) and Keycloak (`DAC_ISSUER_BIND:DAC_ISSUER_PORT`) are
 published, on loopback by default. Adapters reach dac-plane on the Compose network. Every connection to E2B
 and the model provider is outbound.
+
+### The runtime adapter's network { #runtime-confinement }
+
+The runtime adapter is the one service confined ([#220](https://github.com/dac-plane/dac-plane/issues/220)), because
+the model decides what it asks for. It is only on the internal `runtime` network, which has no route out of the host.
+There it reaches dac-plane and the artifact store directly. Everything else goes through `runtime-egress`, a proxy that
+runs the adapter's own image and opens a tunnel only to the destinations the adapter's settings name:
+
+| Destination | Allowed host and port |
+|---|---|
+| Model provider | Those of `DAC_CODEX_BASE_URL` |
+| Token issuer | Those of `DAC_ADAPTER_TOKEN_URL`, also when it is the stack's Keycloak |
+| E2B sandboxes | `8765-{resource}.` followed by `DAC_E2B_DOMAIN`, port 443, where `{resource}` is one sandbox name |
+
+The proxy refuses every other destination and every request that is not a tunnel. It does not start when one of these
+settings is not an `https://` URL, or for sandboxes a `wss://` URL, that names its host exactly. Its log lists what it
+allows (`egress proxy listening`) and each refusal (`egress refused`).
+
+Limits:
+
+- The E2B entry allows any sandbox on that domain whose name matches, not only the ones this deployment created. A
+  sandbox someone else runs on E2B is reachable too.
+- The proxy allows destinations by name and trusts DNS to resolve them.
+- The pinned Codex also tries to reach `chatgpt.com`, `github.com` and `api.github.com`. The proxy refuses them, and
+  Codex carries on without them.
+- Only the runtime adapter is confined. dac-plane, the other adapters, the artifact store and Keycloak keep their
+  outbound access.
+- dac-plane does not yet record the runtime host's egress as closed
+  ([ADR-0036](https://github.com/dac-plane/dac-plane/blob/main/docs/adr/0036-decide-connector-calls-on-attempt-exposure.md)).
 
 ## Prerequisites
 
