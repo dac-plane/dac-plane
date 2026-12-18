@@ -2,6 +2,7 @@ package appserver
 
 import (
 	"bytes"
+	"context"
 	"io"
 	"log/slog"
 	"os"
@@ -117,5 +118,30 @@ func TestStartRejectsUnsafeConfigurationBeforeExecuting(t *testing.T) {
 		if client != nil || err == nil {
 			t.Fatalf("config=%+v client=%v err=%v", config, client, err)
 		}
+	}
+}
+
+// Codex 0.165.0 resolves an unset web_search to "cached" and can offer the model
+// a hosted search tool whose results no dac-plane boundary sees (#215).
+func TestStartLaunchesWithHostedWebSearchDisabled(t *testing.T) {
+	dir := t.TempDir()
+	recorded := filepath.Join(dir, "args")
+	binary := filepath.Join(dir, "codex")
+	// The stand-in records its arguments and exits, so initialize fails.
+	if err := os.WriteFile(binary, []byte("#!/bin/sh\nprintf '%s\\n' \"$@\" > '"+recorded+"'\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	client, err := Start(ctx, Config{Binary: binary, Home: filepath.Join(dir, "home"), Provider: "camer", Model: "m", BaseURL: "https://example.com/v1", APIKeyEnv: "KEY", APIKey: "secret"})
+	if client != nil || err == nil {
+		t.Fatalf("stand-in app-server started: client=%v err=%v", client, err)
+	}
+	args, err := os.ReadFile(recorded)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(args), "-c\nweb_search=\"disabled\"\n") {
+		t.Fatalf("app-server arguments = %q", args)
 	}
 }

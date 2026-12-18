@@ -16,8 +16,10 @@ const userInputMethod = "item/tool/requestUserInput"
 // threadConfig turns on Codex's request_user_input tool for a thread. Without it
 // the tool answers "unavailable in Default mode" and the model can never ask the
 // person a question (observed on app-server 0.165.0, which ships the flag).
+// threadConfig also turns hosted web search off for each thread, so the model
+// reads the web only through tools dac-plane mediates.
 func threadConfig(questionText bool) map[string]any {
-	return map[string]any{"features": map[string]any{"default_mode_request_user_input": questionText}}
+	return map[string]any{"features": map[string]any{"default_mode_request_user_input": questionText}, "web_search": "disabled"}
 }
 
 func isNativeAttention(method string) bool {

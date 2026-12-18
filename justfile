@@ -289,6 +289,22 @@ qualify-codex-runtime: stack-certs
 qualify-codex-question:
     DAC_CODEX_QUALIFICATION_TEST=TestCodexQuestionQualification {{ just_executable() }} qualify-codex-runtime
 
+# Check that the pinned Codex app-server offers the model no hosted web search
+# (#215). A loopback endpoint in the test records the model request, and the
+# container has no network, so no model provider is reached and no key is used.
+[doc('Qualify that Codex offers the model no hosted web search tool (needs Docker)')]
+[group('test')]
+qualify-codex-web-search:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    work=.work/codex-web-search-qualification
+    mkdir -p "$work"
+    docker buildx build --load --target dac-codex-adapter-local -t dac-codex-adapter:qualification .
+    arch=$(docker image inspect dac-codex-adapter:qualification | jq -r '.[0].Architecture')
+    out="$PWD/$work/codex.test"
+    (cd {{ codex_adapter_dir }} && CGO_ENABLED=0 GOOS=linux GOARCH="$arch" go test -c -tags=codexqualification -o "$out" .)
+    docker run --rm --network none --read-only --tmpfs /tmp -e HOME=/tmp -e DAC_CODEX_APP_SERVER=/codex-app-server -v "$PWD/$work:/qualification:ro" --entrypoint /qualification/codex.test dac-codex-adapter:qualification -test.run '^TestPinnedAppServerOffersNoHostedWebSearch$' -test.count=1 -test.v 2>&1 | tee "$work/test.txt"
+
 # Have a live Codex model call a connector tool through the gateway (ADR-0022):
 # the simulated connector answers, an always grant runs unasked and an ask grant
 # waits for approval. Needs no external application account.
