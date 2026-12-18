@@ -418,8 +418,10 @@ func GrantConnection(ctx context.Context, pool *pgxpool.Pool, ports ConnectorPor
 		}
 		switch {
 		case !cmd.Terms.Agent.IsZero():
-			agent, err := store.GetAgent(ctx, u.uow, principal.Tenant, cmd.Terms.Agent)
-			if errors.Is(err, store.ErrNotFound) || (err == nil && agent.State != lifecycle.AgentActive) {
+			// The share lock holds the agent's state until commit, so a
+			// concurrent suspension waits for the grant (ADR-0030).
+			agent, err := store.GetAgentForDelegation(ctx, u.uow, principal.Tenant, cmd.Terms.Agent)
+			if errors.Is(err, store.ErrNotFound) || errors.Is(err, store.ErrSchemaUnavailable) || (err == nil && agent.State != lifecycle.AgentActive) {
 				return nil, ErrGrantTarget
 			} else if err != nil {
 				return nil, err
@@ -434,8 +436,8 @@ func GrantConnection(ctx context.Context, pool *pgxpool.Pool, ports ConnectorPor
 			// A grant to a delegated task reaches its agent's work, and a
 			// suspended agent accepts no new connection grant (ADR-0030).
 			if task.Agent != nil {
-				agent, err := store.GetAgent(ctx, u.uow, principal.Tenant, task.Agent.Agent)
-				if errors.Is(err, store.ErrNotFound) || (err == nil && agent.State != lifecycle.AgentActive) {
+				agent, err := store.GetAgentForDelegation(ctx, u.uow, principal.Tenant, task.Agent.Agent)
+				if errors.Is(err, store.ErrNotFound) || errors.Is(err, store.ErrSchemaUnavailable) || (err == nil && agent.State != lifecycle.AgentActive) {
 					return nil, ErrGrantTarget
 				} else if err != nil {
 					return nil, err
