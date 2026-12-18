@@ -1,6 +1,6 @@
 # ADR-0036: Decide connector calls on what the attempt has been exposed to
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-12-16
 - Issue: [#214](https://github.com/dac-plane/dac-plane/issues/214)
 - Builds on: [ADR-0022](0022-govern-connectors-at-a-control-plane-gateway.md),
@@ -53,6 +53,10 @@ Another party can only add an entry, and an entry can only tighten a decision.
   - A connector result is recorded by the gateway, in the transaction that records the call's outcome, before the
     result is returned. Every connector result is observed exposure unless tenant policy names its connection and tool
     as a trusted source.
+  - Web search is one of these. The Codex adapter turns off the model's hosted search
+    ([#230](https://github.com/dac-plane/dac-plane/pull/230)), and search comes back as a gateway connector
+    ([#234](https://github.com/dac-plane/dac-plane/issues/234)), so its results are observed exposure, never an
+    unseen channel.
   - A brief whose submitter declares that it carries third-party content is observed exposure. The declaration can
     only add exposure; leaving it out establishes nothing.
   - So is recovery context carried from an earlier attempt that had observed exposure.
@@ -83,9 +87,9 @@ internet access off and outbound IPv4 (`0.0.0.0/0`) denied, and its live qualifi
 IPv6 deny rule, so IPv6 and other protocols are not shown closed, and E2B does not offer `network.none` until they are.
 Closing a channel only removes that channel from the unknown list; it never removes the brief or sandbox reads.
 
-The runtime host's egress has no capability yet. Until #220 makes it enforceable and probeable, it stays unknown. An
-operator who states it closed is recorded as declared, not probed, and the declaration does not remove the channel from
-the unknown list.
+The runtime host's egress has no capability yet. #220 confines it in the pilot stack, and `just check-pilot-egress`
+probes that confinement, but until follow-up 3 gives it a capability it stays unknown. An operator who states it closed
+is recorded as declared, not probed, and the declaration does not remove the channel from the unknown list.
 
 **Exposure rules can only keep or tighten a decision.** The existing checks run first and unchanged: tenant isolation,
 the connection owner, the grant, its tools and ceiling, the tenant policy and revocation. They produce `always`, `ask`
@@ -156,8 +160,8 @@ and counts, never result content.
   records that limit; it does not remove it.
 - A submitter's declaration only adds exposure. A brief carrying hostile text without the declaration still counts as
   unknown exposure, never as trusted.
-- The runtime host's egress stays unknown until #220 makes it enforceable and probeable. An operator's statement is
-  recorded as declared, not probed.
+- The runtime host's egress stays unknown until follow-up 3 gives it a capability, even where #220's confinement is
+  deployed. An operator's statement is recorded as declared, not probed.
 - A read is exempt from `on_unknown`. A read made before any observed exposure can still carry data from the brief or
   a sandbox read out of the tenant, and only `on_observed` and the existing checks govern it.
 - A tenant-named trusted source is trusted by the tenant's choice. dac-plane records the choice; it cannot check the
@@ -211,6 +215,7 @@ exposure is carried with recovery context and approvals show their reasons.
    denial reason, and show the exposure reasons on the approvals they raise, through the Surface API and A2A. `ask`
    and `deny` ship together with the reasons.
 3. Add the `sources.mediated` and `network.none` capabilities and the operator configuration for closed channels, and
-   have Codex and E2B offer them once their evidence covers the channel.
+   have Codex and E2B offer them once their evidence covers the channel. Decide there how the runtime host's egress,
+   confined and probed by #220, is recorded closed.
 4. Add the optional `external_content` flag to task submission.
 5. Add tenant-named trusted sources, once monitor data shows which sources cause the approvals.
