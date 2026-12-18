@@ -1,6 +1,6 @@
 module github.com/dac-plane/dac-plane
 
-go 1.26.0
+go 1.27.0
 
 toolchain go1.27.5
 
@@ -8,6 +8,8 @@ require (
 	github.com/coder/websocket v1.8.16
 	github.com/coreos/go-oidc/v3 v3.22.0
 	github.com/dac-plane/dac-plane/adapterkit v0.7.0 // x-release-please-version
+	github.com/digitorus/pkcs7 v0.0.0-20260914070511-d678ea5ea03f
+	github.com/digitorus/timestamp v0.0.0-20260914073129-b4b58b92aa51
 	github.com/go-jose/go-jose/v4 v4.1.9
 	github.com/google/uuid v1.6.0
 	github.com/jackc/pgx/v5 v5.13.0
