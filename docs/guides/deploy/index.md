@@ -11,7 +11,7 @@ availability, throughput or cost claim. [Operate](../operate/index.md) covers ru
 
 ## What runs where
 
-![One host runs dac-plane with its database, the Codex, E2B and S3 adapters, the SeaweedFS artifact store behind HAProxy, and Keycloak with its database. Only the Surface API and Keycloak are published, on loopback. The adapters connect to dac-plane over the Compose network. E2B sandboxes and the model provider are in the cloud, reached outbound.](../assets/deployment.png)
+![One host runs dac-plane with its database, the Codex, E2B and S3 adapters, the SeaweedFS artifact store behind HAProxy, and Keycloak with its database. Only the Surface API and Keycloak are published, on loopback. The adapters connect to dac-plane over the Compose network. E2B sandboxes and the model provider are in the cloud, reached outbound; the Codex adapter reaches them, and its token issuer, only through the runtime-egress allowlist proxy.](../assets/deployment.png)
 
 | Role | Service | Where |
 |---|---|---|
