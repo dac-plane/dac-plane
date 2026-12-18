@@ -2407,6 +2407,46 @@
         "cx": 1070
       },
       "index": "b07"
+    },
+    {
+      "id": "egress0000000099",
+      "type": "text",
+      "x": 955,
+      "y": 277,
+      "width": 300,
+      "height": 15,
+      "angle": 0,
+      "strokeColor": "#495057",
+      "backgroundColor": "transparent",
+      "fillStyle": "solid",
+      "strokeWidth": 1,
+      "strokeStyle": "solid",
+      "roughness": 1,
+      "opacity": 100,
+      "groupIds": [],
+      "frameId": null,
+      "roundness": null,
+      "seed": 94671401,
+      "version": 2,
+      "versionNonce": 1572759607,
+      "isDeleted": false,
+      "boundElements": [],
+      "updated": 1794075118069,
+      "link": null,
+      "locked": false,
+      "text": "one runtime adapter; others connect the same way",
+      "originalText": "one runtime adapter; others connect the same way",
+      "fontSize": 12,
+      "fontFamily": 5,
+      "textAlign": "center",
+      "verticalAlign": "top",
+      "containerId": null,
+      "autoResize": true,
+      "lineHeight": 1.25,
+      "customData": {
+        "cx": 1070
+      },
+      "index": "b99"
     }
   ],
   "appState": {
