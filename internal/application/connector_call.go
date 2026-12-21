@@ -21,6 +21,10 @@ import (
 var (
 	ErrConnectorDenied          = errors.New("connector call denied")
 	ErrConnectorApprovalPending = errors.New("connector approval pending")
+	// ErrConnectorApprovalNotSealed is a pending approval whose tenant requires
+	// a seal before use and whose seal has no token yet (ADR-0035). The gateway
+	// waits on it as on any pending approval.
+	ErrConnectorApprovalNotSealed = fmt.Errorf("%w: the approval is not sealed yet", ErrConnectorApprovalPending)
 )
 
 // ConnectorPolicy applies the connection owner's ceiling together with any
@@ -385,6 +389,17 @@ func callConnector(ctx context.Context, pool *pgxpool.Pool, tenant ids.TenantID,
 			return call, err
 		}
 		return call, ErrConnectorApprovalPending
+	}
+	if !authority.Decision.IsZero() {
+		// A person's approval is used only as its tenant's sealing mode
+		// allows (ADR-0035); a grant the policy issued without asking
+		// anyone is not an approval and carries no seal.
+		if err := checkApprovalSeal(ctx, u, tenant, authority.ID, now); errors.Is(err, ErrConnectorDenied) {
+			// Recorded like any other refused use, so the audit shows it.
+			return deny()
+		} else if err != nil {
+			return call, err
+		}
 	}
 	use, retired, err := identity.Authorize(request, authority, policy, now)
 	if err != nil {
