@@ -42,6 +42,16 @@ CREATE TRIGGER authority_seal_settles_once
   BEFORE UPDATE OR DELETE ON authority_seal
   FOR EACH ROW EXECUTE FUNCTION authority_seal_settles_once();
 
+-- Whether a tenant seals its connector approvals: off, best_effort or
+-- required (ADR-0035). A tenant without a row seals nothing. Kept apart from
+-- the authority policy so turning sealing on does not advance the policy's
+-- generation and leaves every grant already issued valid.
+CREATE TABLE tenant_sealing (
+  tenant_id  uuid        PRIMARY KEY REFERENCES tenant (id),
+  mode       text        NOT NULL CHECK (mode IN ('off', 'best_effort', 'required')),
+  updated_at timestamptz NOT NULL
+);
+
 -- +goose Down
 LOCK TABLE authority_seal IN ACCESS EXCLUSIVE MODE;
 -- +goose StatementBegin
@@ -51,5 +61,6 @@ DO $$ BEGIN
   END IF;
 END $$;
 -- +goose StatementEnd
+DROP TABLE tenant_sealing;
 DROP TABLE authority_seal;
 DROP FUNCTION authority_seal_settles_once();

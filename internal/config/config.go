@@ -72,6 +72,12 @@ type Config struct {
 	// ArtifactDownloadCAFile names a PEM bundle that replaces the system
 	// roots for those fetches.
 	ArtifactDownloadCAFile string
+	// SealingTSAURLs are the RFC 3161 time-stamping authorities that seal
+	// connector approvals for tenants that turn sealing on (ADR-0035), tried
+	// in order. SealingTrustAnchorsFile names the PEM roots a token must chain
+	// to. Both or neither; with neither, no tenant can seal.
+	SealingTSAURLs          []string
+	SealingTrustAnchorsFile string
 }
 
 // Load reads configuration through lookup. A secret-bearing setting may
@@ -151,6 +157,20 @@ func Load(lookup func(string) (string, bool)) (Config, error) {
 	cfg.ArtifactDownloadCAFile = setting(lookup, "DAC_ARTIFACT_DOWNLOAD_CA_FILE", "")
 	if cfg.ArtifactDownloadCAFile != "" && len(cfg.ArtifactDownloadOrigins) == 0 {
 		return Config{}, errors.New("DAC_ARTIFACT_DOWNLOAD_CA_FILE needs DAC_ARTIFACT_DOWNLOAD_ORIGINS")
+	}
+	for _, raw := range strings.Split(setting(lookup, "DAC_SEALING_TSA_URLS", ""), ",") {
+		if raw = strings.TrimSpace(raw); raw == "" {
+			continue
+		}
+		u, err := url.Parse(raw)
+		if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" || u.User != nil || u.Fragment != "" {
+			return Config{}, errors.New("DAC_SEALING_TSA_URLS must list http or https URLs without credentials")
+		}
+		cfg.SealingTSAURLs = append(cfg.SealingTSAURLs, raw)
+	}
+	cfg.SealingTrustAnchorsFile = setting(lookup, "DAC_SEALING_TRUST_ANCHORS_FILE", "")
+	if (len(cfg.SealingTSAURLs) == 0) != (cfg.SealingTrustAnchorsFile == "") {
+		return Config{}, errors.New("DAC_SEALING_TSA_URLS and DAC_SEALING_TRUST_ANCHORS_FILE must be configured together")
 	}
 	if cfg.Deployment != DeploymentProduction && cfg.Deployment != DeploymentDevelopment {
 		return Config{}, errors.New("DAC_DEPLOYMENT must be production or development")

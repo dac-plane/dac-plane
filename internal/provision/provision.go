@@ -338,6 +338,21 @@ func validatePolicy(tenant ids.TenantID, settings, ceiling map[identity.ActionCl
 	return identity.Policy{Tenant: tenant, Generation: 1, Settings: settings, Ceiling: ceiling, Denies: denies}.Validate()
 }
 
+// SetSealing sets whether tenant seals its connector approvals: off,
+// best_effort or required (ADR-0035). The authority policy is not touched, so
+// grants already issued stay valid.
+func (p *Provisioner) SetSealing(ctx context.Context, tenant ids.TenantID, mode store.SealingMode) error {
+	if !mode.Valid() {
+		return fmt.Errorf("%w: sealing mode must be off, best_effort or required", identity.ErrInvalid)
+	}
+	return p.inTransaction(ctx, func(u *store.UnitOfWork) error {
+		if err := p.requireTenant(ctx, u, tenant); err != nil {
+			return err
+		}
+		return store.SetSealingMode(ctx, u, tenant, mode, p.now().UTC())
+	})
+}
+
 func (p *Provisioner) requireTenant(ctx context.Context, u *store.UnitOfWork, tenant ids.TenantID) error {
 	if tenant.IsZero() {
 		return fmt.Errorf("%w: tenant is required", identity.ErrInvalid)

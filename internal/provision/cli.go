@@ -15,6 +15,7 @@ import (
 	"github.com/dac-plane/dac-plane/internal/identity"
 	"github.com/dac-plane/dac-plane/internal/ids"
 	"github.com/dac-plane/dac-plane/internal/lifecycle"
+	store "github.com/dac-plane/dac-plane/internal/platform/postgres"
 )
 
 // Usage describes the provision subcommand.
@@ -37,6 +38,9 @@ operations:
                  replace a tenant's authority policy; settings and ceiling map
                  action classes to never, ask or always, denies is a list of
                  {"action": CLASS, "target": TARGET}
+  set-sealing    -tenant TENANT -sealing off|best_effort|required
+                 seal the tenant's connector approvals with RFC 3161 timestamps;
+                 leaves the authority policy and grants already issued as they are
 
 Operations are idempotent; pass -id to make creation repeatable. Output is one
 JSON object naming the affected records.`
@@ -87,7 +91,7 @@ func parse(args []string) (operation, error) {
 	flags := flag.NewFlagSet("provision "+args[0], flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	var tenantText, principalText, providerText, storeText, idText, kind, role, issuer, subject, mode string
-	var settingsText, ceilingText, deniesText, providerName string
+	var settingsText, ceilingText, deniesText, providerName, sealing string
 	flags.StringVar(&tenantText, "tenant", "", "tenant identifier")
 	flags.StringVar(&principalText, "principal", "", "principal identifier")
 	flags.StringVar(&idText, "id", "", "identifier for the record to create")
@@ -102,6 +106,7 @@ func parse(args []string) (operation, error) {
 	flags.StringVar(&settingsText, "settings", "", "policy settings as a JSON object")
 	flags.StringVar(&ceilingText, "ceiling", "", "policy ceiling as a JSON object")
 	flags.StringVar(&deniesText, "denies", "", "policy deny rules as a JSON array")
+	flags.StringVar(&sealing, "sealing", "", "sealing mode: off, best_effort or required")
 	if err := flags.Parse(args[1:]); err != nil {
 		return nil, fmt.Errorf("%w: %v", errUsage, err)
 	}
@@ -312,6 +317,22 @@ func parse(args []string) (operation, error) {
 		return func(ctx context.Context, p *Provisioner) (map[string]string, error) {
 			policy, err := p.SetPolicy(ctx, tenant, settings, ceiling, denies)
 			return map[string]string{"tenant_id": tenant.String(), "generation": strconv.FormatUint(policy.Generation, 10)}, err
+		}, nil
+	case "set-sealing":
+		if err := need([]string{"tenant", "sealing"}); err != nil {
+			return nil, err
+		}
+		tenant, err := requiredID[ids.Tenant]("tenant", tenantText)
+		if err != nil {
+			return nil, err
+		}
+		mode := store.SealingMode(sealing)
+		if !mode.Valid() {
+			return nil, fmt.Errorf("%w: -sealing must be off, best_effort or required", errUsage)
+		}
+		return func(ctx context.Context, p *Provisioner) (map[string]string, error) {
+			err := p.SetSealing(ctx, tenant, mode)
+			return map[string]string{"tenant_id": tenant.String(), "sealing": string(mode)}, err
 		}, nil
 	}
 	return nil, fmt.Errorf("%w: unknown operation %q", errUsage, args[0])

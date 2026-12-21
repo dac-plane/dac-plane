@@ -30,6 +30,8 @@ use.
 | `DAC_CONNECTOR_GATEWAY_KEY` | with gateway URL | | At least 32 random bytes shared across replicas; supports `_FILE`. |
 | `DAC_ARTIFACT_DOWNLOAD_ORIGINS` | no | | Comma-separated HTTPS origins dac-plane may fetch artifact stores' presigned reads from, such as `https://artifact-store:8333`. Without it the Surface API serves artifact records but answers `503 artifact-unavailable` for their content. |
 | `DAC_ARTIFACT_DOWNLOAD_CA_FILE` | no | system roots | PEM bundle of the roots that sign those origins' certificates. When set, it replaces the system roots. Requires `DAC_ARTIFACT_DOWNLOAD_ORIGINS`. |
+| `DAC_SEALING_TSA_URLS` | no | | Comma-separated RFC 3161 time-stamping authority URLs that seal connector approvals for tenants with sealing on (ADR-0035), tried in order. Requires `DAC_SEALING_TRUST_ANCHORS_FILE`. |
+| `DAC_SEALING_TRUST_ANCHORS_FILE` | with TSA URLs | | PEM bundle of the roots a time-stamp token must chain to. Requires `DAC_SEALING_TSA_URLS`. |
 | `DAC_DEPLOYMENT` | no | `production` | `production` or `development`. Production refuses an identity configuration that trusts a development issuer. |
 
 ## dac-a2a-surface

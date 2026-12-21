@@ -225,3 +225,61 @@ func ListPendingSeals(ctx context.Context, q Querier, tenant ids.TenantID, limit
 	}
 	return out, rows.Err()
 }
+
+// SealingMode is whether a tenant seals its connector approvals (ADR-0035).
+type SealingMode string
+
+const (
+	SealingOff        SealingMode = "off"
+	SealingBestEffort SealingMode = "best_effort"
+	SealingRequired   SealingMode = "required"
+)
+
+// SealingModes lists the modes a tenant may choose.
+func SealingModes() []SealingMode {
+	return []SealingMode{SealingOff, SealingBestEffort, SealingRequired}
+}
+
+// Valid reports whether m is one of SealingModes.
+func (m SealingMode) Valid() bool {
+	return m == SealingOff || m == SealingBestEffort || m == SealingRequired
+}
+
+// GetSealingMode returns the tenant's sealing mode. A tenant with no setting,
+// or a schema that does not store seals yet, seals nothing.
+func GetSealingMode(ctx context.Context, q Querier, tenant ids.TenantID) (SealingMode, error) {
+	ok, err := SealsMigrated(ctx, q)
+	if err != nil || !ok {
+		return SealingOff, err
+	}
+	var mode string
+	err = q.QueryRow(ctx, `select mode from tenant_sealing where tenant_id = $1`, tenant.String()).Scan(&mode)
+	if isNoRows(err) {
+		return SealingOff, nil
+	}
+	if err != nil {
+		return SealingOff, err
+	}
+	return SealingMode(mode), nil
+}
+
+// SetSealingMode records the tenant's sealing mode. It does not touch the
+// authority policy, so grants already issued stay valid.
+func SetSealingMode(ctx context.Context, u *UnitOfWork, tenant ids.TenantID, mode SealingMode, at time.Time) error {
+	if tenant.IsZero() || !mode.Valid() {
+		return errors.New("sealing: a tenant and a mode of off, best_effort or required are required")
+	}
+	ok, err := SealsMigrated(ctx, u)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return ErrSchemaUnavailable
+	}
+	_, err = u.Exec(ctx, `
+		insert into tenant_sealing (tenant_id, mode, updated_at) values ($1, $2, $3)
+		on conflict (tenant_id) do update set mode = excluded.mode, updated_at = excluded.updated_at
+		where tenant_sealing.mode is distinct from excluded.mode`,
+		tenant.String(), string(mode), at)
+	return err
+}

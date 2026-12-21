@@ -38,6 +38,9 @@ func TestRunRefusesInvalidArgumentsBeforeOpeningTheDatabase(t *testing.T) {
 		"register with issuer":         {"register-provider", "-tenant", tenant, "-role", "runtime", "-issuer", "https://a.example"},
 		"qualify without mode":         {"qualify-harness", "-tenant", tenant, "-provider", principal},
 		"qualify off":                  {"qualify-harness", "-tenant", tenant, "-provider", principal, "-mode", "off"},
+		"sealing without mode":         {"set-sealing", "-tenant", tenant},
+		"sealing unknown mode":         {"set-sealing", "-tenant", tenant, "-sealing", "always"},
+		"sealing without tenant":       {"set-sealing", "-sealing", "required"},
 		"qualify malformed":            {"qualify-harness", "-tenant", tenant, "-provider", "x", "-mode", "live"},
 		"qualify with role":            {"qualify-harness", "-tenant", tenant, "-provider", principal, "-mode", "live", "-role", "runtime"},
 		"bind-adapter no provider":     {"bind-adapter", "-tenant", tenant, "-issuer", "https://a.example", "-subject", "s"},
@@ -87,6 +90,23 @@ func TestRunReportsOpenFailures(t *testing.T) {
 	}
 	if !strings.Contains(stderr.String(), "DAC_DATABASE_URL is required") {
 		t.Fatalf("stderr = %q", stderr.String())
+	}
+}
+
+func TestRunAcceptsEachSealingMode(t *testing.T) {
+	const tenant = "01a167fd-51d9-76ba-b563-496e2bd89646"
+	for _, mode := range []string{"off", "best_effort", "required"} {
+		t.Run(mode, func(t *testing.T) {
+			var stdout, stderr bytes.Buffer
+			opened := false
+			open := func(context.Context) (*Provisioner, func(), error) {
+				opened = true
+				return nil, nil, errors.New("stop after parsing")
+			}
+			if code := Run(context.Background(), []string{"set-sealing", "-tenant", tenant, "-sealing", mode}, &stdout, &stderr, open); code != ExitError || !opened {
+				t.Fatalf("Run() = %d, opened %v; stderr %s", code, opened, stderr.String())
+			}
+		})
 	}
 }
 
