@@ -82,7 +82,10 @@ func tsaTemplate() *x509.Certificate {
 	ekuValue, _ := asn1.Marshal([]asn1.ObjectIdentifier{{1, 3, 6, 1, 5, 5, 7, 3, 8}})
 	return &x509.Certificate{
 		SerialNumber: big.NewInt(2), Subject: pkix.Name{CommonName: "test tsa"},
-		NotBefore: genTime.Add(-time.Hour), NotAfter: genTime.Add(30 * 24 * time.Hour),
+		// The signing library stamps CMS signingTime from the wall clock and
+		// refuses a signer that has expired by then, so the leaf must stay
+		// valid now, not only at genTime.
+		NotBefore: genTime.Add(-time.Hour), NotAfter: time.Now().Add(30 * 24 * time.Hour),
 		KeyUsage:        x509.KeyUsageDigitalSignature,
 		ExtraExtensions: []pkix.Extension{{Id: oidExtKeyUsage, Critical: true, Value: ekuValue}},
 	}
@@ -311,6 +314,60 @@ func TestParseAnchorsRefusesNonCertificates(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			if _, err := ParseAnchors([]byte(in)); err == nil {
 				t.Fatal("ParseAnchors accepted it")
+			}
+		})
+	}
+}
+
+// withStatus re-encodes a granted response with another PKIStatus.
+func withStatus(t *testing.T, resp []byte, status int) []byte {
+	t.Helper()
+	var r struct {
+		Status struct{ Status int }
+		Token  asn1.RawValue `asn1:"optional"`
+	}
+	if _, err := asn1.Unmarshal(resp, &r); err != nil {
+		t.Fatal(err)
+	}
+	r.Status.Status = status
+	out, err := asn1.Marshal(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+func TestTokenFromResponseAcceptsOnlyGrantedStatuses(t *testing.T) {
+	p := newPKI(t, nil)
+	req, err := NewRequest(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp := p.respond(t, data, req.Nonce)
+	for status, accept := range map[int]bool{0: true, 1: true, 2: false, 3: false, 5: false} {
+		_, err := TokenFromResponse(withStatus(t, resp, status), req, data, p.anchors)
+		if accept && err != nil {
+			t.Errorf("status %d: TokenFromResponse = %v, want the token", status, err)
+		}
+		if !accept && !errors.Is(err, ErrInvalidToken) {
+			t.Errorf("status %d: TokenFromResponse = %v, want ErrInvalidToken", status, err)
+		}
+	}
+}
+
+func TestParseAnchorsRefusesAnythingBeforeAValidCertificate(t *testing.T) {
+	root, _ := rootCA(t, "test root")
+	valid := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: root.Raw})
+	if _, err := ParseAnchors(valid); err != nil {
+		t.Fatalf("ParseAnchors(valid) = %v", err)
+	}
+	for name, prefix := range map[string]string{
+		"text":      "garbage\n",
+		"truncated": "-----BEGIN CERTIFICATE-----\nAAAA\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			if _, err := ParseAnchors(append([]byte(prefix), valid...)); err == nil {
+				t.Fatal("ParseAnchors accepted a corrupted prefix")
 			}
 		})
 	}

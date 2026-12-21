@@ -56,9 +56,17 @@ func ParseAnchors(data []byte) (Anchors, error) {
 	a := Anchors{pool: x509.NewCertPool()}
 	rest := bytes.TrimSpace(data)
 	for len(rest) > 0 {
+		// pem.Decode skips text before a block and, past a malformed block,
+		// returns the next good one, so a corrupted or truncated block ahead
+		// of a valid one would pass unseen. Each block must start where the
+		// last one ended, and what it consumed must hold only that block.
+		if !bytes.HasPrefix(rest, []byte("-----BEGIN ")) {
+			return Anchors{}, errors.New("rfc3161: trust anchors: input is not PEM")
+		}
+		before := rest
 		var block *pem.Block
 		block, rest = pem.Decode(rest)
-		if block == nil {
+		if block == nil || bytes.Count(before[:len(before)-len(rest)], []byte("-----BEGIN ")) != 1 {
 			return Anchors{}, errors.New("rfc3161: trust anchors: input is not PEM")
 		}
 		if block.Type != "CERTIFICATE" {
@@ -115,7 +123,11 @@ type Seal struct {
 // It then verifies the token in full.
 func TokenFromResponse(resp []byte, req Request, data []byte, anchors Anchors) (Seal, error) {
 	var raw struct {
-		Status         asn1.RawValue
+		Status struct {
+			Status       int
+			StatusString []asn1.RawValue `asn1:"optional"`
+			FailInfo     asn1.BitString  `asn1:"optional"`
+		}
 		TimeStampToken asn1.RawValue `asn1:"optional"`
 	}
 	rest, err := asn1.Unmarshal(resp, &raw)
@@ -125,8 +137,13 @@ func TokenFromResponse(resp []byte, req Request, data []byte, anchors Anchors) (
 	if len(rest) > 0 {
 		return Seal{}, fmt.Errorf("%w: response: trailing data", ErrInvalidToken)
 	}
-	if _, err := timestamp.ParseResponse(resp); err != nil {
-		return Seal{}, fmt.Errorf("%w: response: %v", ErrInvalidToken, err)
+	// RFC 3161 section 2.4.2: granted (0) and grantedWithMods (1) both carry
+	// a token. Anything else is a refusal, whatever else the response holds.
+	if status := raw.Status.Status; status != int(timestamp.Granted) && status != int(timestamp.GrantedWithMods) {
+		return Seal{}, fmt.Errorf("%w: response: status %d, not granted", ErrInvalidToken, status)
+	}
+	if len(raw.TimeStampToken.FullBytes) == 0 {
+		return Seal{}, fmt.Errorf("%w: response: no token", ErrInvalidToken)
 	}
 	seal, info, err := verify(raw.TimeStampToken.FullBytes, data, anchors)
 	if err != nil {
