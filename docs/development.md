@@ -12,7 +12,7 @@ Use this guide when you are changing dac-plane or its in-tree adapters.
 
 ## Prerequisites
 
-- Go 1.26.9 or a newer Go 1.26 patch release
+- Go 1.27.5 or a newer Go 1.27 patch release
 - [just](https://just.systems) 1.57 or newer
 - Docker, for integration tests and the Compose stack
 
