@@ -10,6 +10,7 @@ import (
 	"github.com/dac-plane/dac-plane/internal/identity"
 	"github.com/dac-plane/dac-plane/internal/ids"
 	store "github.com/dac-plane/dac-plane/internal/platform/postgres"
+	"github.com/dac-plane/dac-plane/internal/rfc3161"
 )
 
 // sealGrantAsIssued records the grant's canonical bytes as a pending seal
@@ -20,6 +21,10 @@ func sealGrantAsIssued(ctx context.Context, u *store.UnitOfWork, grant identity.
 	if err != nil || mode == store.SealingOff {
 		return err
 	}
+	return sealGrantPending(ctx, u, grant, at)
+}
+
+func sealGrantPending(ctx context.Context, u *store.UnitOfWork, grant identity.AuthorityGrant, at time.Time) error {
 	body, err := GrantSealBytes(grant)
 	if err != nil {
 		return err
@@ -41,48 +46,91 @@ func GrantSealBytes(grant identity.AuthorityGrant) ([]byte, error) {
 	return contracts.CanonicalJSON(raw)
 }
 
-// checkApprovalSeal decides, in the call's transaction, whether the grant a
-// person's approval issued may be used under the tenant's sealing mode:
+// CallOption adjusts one connector call.
+type CallOption func(*callOptions)
+
+type callOptions struct {
+	sealAnchors rfc3161.Anchors
+}
+
+// WithSealAnchors names the roots an approval's seal must chain to before the
+// call it authorizes may run (ADR-0035). Without them, no seal verifies, so a
+// tenant that requires sealing has its approved calls refused.
+func WithSealAnchors(anchors rfc3161.Anchors) CallOption {
+	return func(o *callOptions) { o.sealAnchors = anchors }
+}
+
+// checkApprovalSeal decides, in the call's transaction and before the grant is
+// spent, whether a person's approval may be used under the tenant's sealing
+// mode (ADR-0035). The seal is usable only when its token verifies over the
+// stored bytes against anchors and those bytes are this grant: the same ID,
+// operation, input digest and scope.
 //
 //   - off: always.
-//   - best_effort: always; a seal still pending is settled unsealed first, so
-//     the record says this use had no proven lower bound and a token that
-//     arrives later is not attached to it.
-//   - required: only once sealed. A pending seal is ErrConnectorApprovalNotSealed,
-//     which the gateway waits on; a grant with no seal, or one settled
-//     unsealed, is refused.
+//   - best_effort: always. A seal still pending, or missing, is recorded
+//     unsealed first, so the record says this use had no proven lower bound
+//     and a token that arrives later is not attached to it.
+//   - required: only with a usable seal. A pending seal is
+//     ErrConnectorApprovalNotSealed, which the gateway waits on without
+//     spending the grant. A missing seal, one settled unsealed, or one that
+//     does not verify never will: ErrConnectorDenied.
 //
-// The seal row is locked so a settle by the worker and this check cannot
+// The seal row is locked so the worker's settle and this check cannot
 // interleave.
-func checkApprovalSeal(ctx context.Context, u *store.UnitOfWork, tenant ids.TenantID, grant ids.GrantID, now time.Time) error {
-	mode, err := store.GetSealingMode(ctx, u, tenant)
+func checkApprovalSeal(ctx context.Context, u *store.UnitOfWork, grant identity.AuthorityGrant, anchors rfc3161.Anchors, now time.Time) error {
+	mode, err := store.GetSealingMode(ctx, u, grant.Tenant)
 	if err != nil || mode == store.SealingOff {
 		return err
 	}
-	seal, err := store.GetSealForUpdate(ctx, u, tenant, store.SealGrant, grant.Untyped())
+	seal, err := store.GetSealForUpdate(ctx, u, grant.Tenant, store.SealGrant, grant.ID.Untyped())
 	if errors.Is(err, store.ErrNotFound) {
 		if mode == store.SealingRequired {
 			return ErrConnectorDenied
 		}
-		return nil
+		// A grant issued before the tenant turned sealing on: record that
+		// this use has no seal.
+		if err := sealGrantPending(ctx, u, grant, now); err != nil {
+			return err
+		}
+		return store.SettleSeal(ctx, u, grant.Tenant, store.SealGrant, grant.ID.Untyped(), store.SealUnsealed, nil, time.Time{}, now)
 	}
 	if err != nil {
 		return err
 	}
 	switch seal.State {
-	case store.SealSealed:
-		return nil
 	case store.SealPending:
 		if mode == store.SealingRequired {
 			return ErrConnectorApprovalNotSealed
 		}
-		return store.SettleSeal(ctx, u, tenant, store.SealGrant, grant.Untyped(), store.SealUnsealed, nil, time.Time{}, now)
+		return store.SettleSeal(ctx, u, grant.Tenant, store.SealGrant, grant.ID.Untyped(), store.SealUnsealed, nil, time.Time{}, now)
+	case store.SealSealed:
+		if mode == store.SealingRequired && !sealCoversGrant(seal, grant, anchors) {
+			return ErrConnectorDenied
+		}
+		return nil
 	default:
 		if mode == store.SealingRequired {
 			return ErrConnectorDenied
 		}
 		return nil
 	}
+}
+
+// sealCoversGrant reports whether seal's token verifies over its stored bytes
+// and those bytes are grant as issued.
+func sealCoversGrant(seal store.Seal, grant identity.AuthorityGrant, anchors rfc3161.Anchors) bool {
+	if anchors.Empty() {
+		return false
+	}
+	if _, err := rfc3161.Verify(seal.Token, seal.Bytes, anchors); err != nil {
+		return false
+	}
+	var sealed identity.AuthorityGrant
+	if err := json.Unmarshal(seal.Bytes, &sealed); err != nil {
+		return false
+	}
+	return sealed.ID == grant.ID && sealed.Tenant == grant.Tenant && sealed.Operation == grant.Operation &&
+		sealed.InputDigest == grant.InputDigest && sealed.Scope == grant.Scope && sealed.Decision == grant.Decision
 }
 
 // SealConnectorResult records, in the transaction that stores a connector's

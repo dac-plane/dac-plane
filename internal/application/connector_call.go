@@ -148,13 +148,13 @@ func ConnectorTools(ctx context.Context, pool *pgxpool.Pool, ports ConnectorPort
 // their original operation and attention; completed calls can be invoked again.
 // All authorization predicates, the call ceiling and the dispatch intent commit
 // under policy, attempt, connection and grant locks in that order.
-func CallConnector(ctx context.Context, pool *pgxpool.Pool, tenant ids.TenantID, attempt ids.AttemptID, connection ids.ConnectionID, tool string, input json.RawMessage) (store.ConnectorCall, error) {
-	return callConnector(ctx, pool, tenant, attempt, connection, tool, input, ids.OperationID{})
+func CallConnector(ctx context.Context, pool *pgxpool.Pool, tenant ids.TenantID, attempt ids.AttemptID, connection ids.ConnectionID, tool string, input json.RawMessage, opts ...CallOption) (store.ConnectorCall, error) {
+	return callConnector(ctx, pool, tenant, attempt, connection, tool, input, ids.OperationID{}, opts...)
 }
 
 // ResumeConnectorCall keeps a waiting gateway request bound to its original
 // approval, including a denial, even when another covering grant appears.
-func ResumeConnectorCall(ctx context.Context, pool *pgxpool.Pool, tenant ids.TenantID, attempt ids.AttemptID, operation ids.OperationID, input json.RawMessage) (store.ConnectorCall, error) {
+func ResumeConnectorCall(ctx context.Context, pool *pgxpool.Pool, tenant ids.TenantID, attempt ids.AttemptID, operation ids.OperationID, input json.RawMessage, opts ...CallOption) (store.ConnectorCall, error) {
 	call, err := store.GetConnectorCall(ctx, pool, tenant, operation)
 	if err != nil {
 		return store.ConnectorCall{}, err
@@ -162,10 +162,14 @@ func ResumeConnectorCall(ctx context.Context, pool *pgxpool.Pool, tenant ids.Ten
 	if call.Attempt != attempt {
 		return store.ConnectorCall{}, store.ErrNotFound
 	}
-	return callConnector(ctx, pool, tenant, attempt, call.Connection, call.Tool, input, operation)
+	return callConnector(ctx, pool, tenant, attempt, call.Connection, call.Tool, input, operation, opts...)
 }
 
-func callConnector(ctx context.Context, pool *pgxpool.Pool, tenant ids.TenantID, attempt ids.AttemptID, connection ids.ConnectionID, tool string, input json.RawMessage, bound ids.OperationID) (store.ConnectorCall, error) {
+func callConnector(ctx context.Context, pool *pgxpool.Pool, tenant ids.TenantID, attempt ids.AttemptID, connection ids.ConnectionID, tool string, input json.RawMessage, bound ids.OperationID, opts ...CallOption) (store.ConnectorCall, error) {
+	var options callOptions
+	for _, opt := range opts {
+		opt(&options)
+	}
 	input, err := contracts.CanonicalJSON(input)
 	if err != nil {
 		return store.ConnectorCall{}, err
@@ -394,7 +398,7 @@ func callConnector(ctx context.Context, pool *pgxpool.Pool, tenant ids.TenantID,
 		// A person's approval is used only as its tenant's sealing mode
 		// allows (ADR-0035); a grant the policy issued without asking
 		// anyone is not an approval and carries no seal.
-		if err := checkApprovalSeal(ctx, u, tenant, authority.ID, now); errors.Is(err, ErrConnectorDenied) {
+		if err := checkApprovalSeal(ctx, u, *authority, options.sealAnchors, now); errors.Is(err, ErrConnectorDenied) {
 			// Recorded like any other refused use, so the audit shows it.
 			return deny()
 		} else if err != nil {

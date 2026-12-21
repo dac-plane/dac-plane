@@ -28,6 +28,7 @@ type Application struct {
 	adapters      *adapterwire.Registry
 	worker        *worker.Worker
 	gatewayTokens *connectorgateway.Tokens
+	sealAnchors   rfc3161.Anchors
 	owner         string
 	// running is true while Run drives the process loop; liveness reports it.
 	running   atomic.Bool
@@ -74,8 +75,15 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*Applicat
 			return gatewayTokens.Access(cfg.ConnectorGatewayURL, tenant, attempt)
 		}))
 	}
+	var sealAnchors rfc3161.Anchors
 	if len(cfg.SealingTSAURLs) > 0 {
-		sealer, err := newSealer(cfg)
+		sealAnchors, err = readSealAnchors(cfg)
+		if err != nil {
+			adapters.Close()
+			pool.Close()
+			return nil, err
+		}
+		sealer, err := worker.NewSealer(cfg.SealingTSAURLs, sealAnchors)
 		if err != nil {
 			adapters.Close()
 			pool.Close()
@@ -90,7 +98,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*Applicat
 		return nil, err
 	}
 
-	return &Application{logger: logger, pool: pool, adapters: adapters, worker: dispatchWorker, gatewayTokens: gatewayTokens, owner: "dac-plane-" + ownerID.String()}, nil
+	return &Application{logger: logger, pool: pool, adapters: adapters, worker: dispatchWorker, gatewayTokens: gatewayTokens, sealAnchors: sealAnchors, owner: "dac-plane-" + ownerID.String()}, nil
 }
 
 // Adapters is the registry the adapter endpoint registers connections in.
@@ -134,16 +142,15 @@ func (application *Application) Close() {
 	})
 }
 
-// newSealer reads the sealing trust anchors and builds the worker's sealer
-// (ADR-0035).
-func newSealer(cfg config.Config) (*worker.Sealer, error) {
+// readSealAnchors reads the roots seals must chain to (ADR-0035).
+func readSealAnchors(cfg config.Config) (rfc3161.Anchors, error) {
 	data, err := os.ReadFile(cfg.SealingTrustAnchorsFile)
 	if err != nil {
-		return nil, errors.New("cannot read DAC_SEALING_TRUST_ANCHORS_FILE")
+		return rfc3161.Anchors{}, errors.New("cannot read DAC_SEALING_TRUST_ANCHORS_FILE")
 	}
 	anchors, err := rfc3161.ParseAnchors(data)
 	if err != nil {
-		return nil, fmt.Errorf("DAC_SEALING_TRUST_ANCHORS_FILE: %w", err)
+		return rfc3161.Anchors{}, fmt.Errorf("DAC_SEALING_TRUST_ANCHORS_FILE: %w", err)
 	}
-	return worker.NewSealer(cfg.SealingTSAURLs, anchors)
+	return anchors, nil
 }
