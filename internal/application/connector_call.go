@@ -399,7 +399,13 @@ func callConnector(ctx context.Context, pool *pgxpool.Pool, tenant ids.TenantID,
 		// allows (ADR-0035); a grant the policy issued without asking
 		// anyone is not an approval and carries no seal.
 		if err := checkApprovalSeal(ctx, u, *authority, options.sealAnchors, now); errors.Is(err, ErrConnectorDenied) {
-			// Recorded like any other refused use, so the audit shows it.
+			// Recorded like any other refused use, so the audit shows it. The
+			// call is settled denied, so a retry is refused without recording
+			// the use again; this approval never verifies and the call needs a
+			// new one.
+			if err := store.DecideConnectorCall(ctx, u, tenant, call.Operation, nil, now); err != nil {
+				return call, err
+			}
 			return deny()
 		} else if err != nil {
 			return call, err
