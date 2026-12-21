@@ -152,8 +152,32 @@ func TestRequiredSealingRefusesASealFromAnUntrustedAuthority(t *testing.T) {
 	if _, err := application.ResumeConnectorCall(s.ctx, s.pool, s.tenant, submission.Attempt.ID, pending.Operation, input, application.WithSealAnchors(trusted.Anchors)); !errors.Is(err, application.ErrConnectorDenied) {
 		t.Fatalf("call on an untrusted seal = %v, want ErrConnectorDenied", err)
 	}
+	// The refusal is terminal: the call is settled denied, and a retry is
+	// refused without recording the use again.
+	if c, err := store.GetConnectorCall(s.ctx, s.pool, s.tenant, pending.Operation); err != nil || c.State != store.CallDenied {
+		t.Fatalf("refused call = %+v, %v; want denied", c, err)
+	}
+	if _, err := application.ResumeConnectorCall(s.ctx, s.pool, s.tenant, submission.Attempt.ID, pending.Operation, input, application.WithSealAnchors(trusted.Anchors)); !errors.Is(err, application.ErrConnectorDenied) {
+		t.Fatalf("retry after the refusal = %v, want ErrConnectorDenied", err)
+	}
+}
+
+func TestRequiredSealingRefusesEverySealWithoutAnchors(t *testing.T) {
+	// A fresh approval, sealed by an authority the gateway would trust, so
+	// only the missing anchors can refuse it.
+	s, submission, wire, pending, input, grant := sealedApproval(t, store.SealingRequired)
+	tsa := tsatest.New(t)
+	if err := sealWorker(t, s, wire, tsa).Seal(s.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if state := sealState(t, s, store.SealGrant, grant.ID.Untyped()); state != store.SealSealed {
+		t.Fatalf("approval seal = %q, want sealed", state)
+	}
 	if _, err := application.ResumeConnectorCall(s.ctx, s.pool, s.tenant, submission.Attempt.ID, pending.Operation, input); !errors.Is(err, application.ErrConnectorDenied) {
 		t.Fatalf("call without anchors = %v, want ErrConnectorDenied", err)
+	}
+	if g, err := store.GetGrant(s.ctx, s.pool, s.tenant, grant.ID); err != nil || !g.RetiredAt.IsZero() {
+		t.Fatalf("a refused call spent the grant: %+v %v", g, err)
 	}
 }
 

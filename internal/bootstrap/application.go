@@ -80,7 +80,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*Applicat
 	if len(cfg.SealingTSAURLs) == 0 {
 		// A tenant that seals would never have a seal settle here: refuse to
 		// serve rather than leave its approvals pending (ADR-0035).
-		if err := refuseUnconfiguredSealing(ctx, pool); err != nil {
+		if err := refuseUnconfiguredSealing(connectContext, pool); err != nil {
 			adapters.Close()
 			pool.Close()
 			return nil, err
