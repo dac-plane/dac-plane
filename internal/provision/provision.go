@@ -40,14 +40,35 @@ type Provisioner struct {
 	// beforePolicyUpdate, when set by a test, runs between reading a policy
 	// and updating it, so a concurrent change can be made in that window.
 	beforePolicyUpdate func()
+	// sealing is true when this process has time-stamping authorities and
+	// trust anchors configured, so a tenant's approvals can be sealed.
+	sealing bool
 }
 
+// Option adjusts a provisioner.
+type Option func(*Provisioner)
+
+// WithSealing tells the provisioner that time-stamping authorities and trust
+// anchors are configured (ADR-0035). Without it, SetSealing accepts only off.
+func WithSealing() Option {
+	return func(p *Provisioner) { p.sealing = true }
+}
+
+// ErrSealingNotConfigured refuses a sealing mode other than off when no
+// time-stamping authority is configured: no seal could ever settle, so a
+// required tenant's approved calls would wait until their grants expired.
+var ErrSealingNotConfigured = errors.New("provision: sealing needs DAC_SEALING_TSA_URLS and DAC_SEALING_TRUST_ANCHORS_FILE")
+
 // New returns a provisioner. now stamps binding and permission updates.
-func New(pool *pgxpool.Pool, now func() time.Time) (*Provisioner, error) {
+func New(pool *pgxpool.Pool, now func() time.Time, opts ...Option) (*Provisioner, error) {
 	if pool == nil || now == nil {
 		return nil, errors.New("provision: pool and clock are required")
 	}
-	return &Provisioner{pool: pool, now: now}, nil
+	p := &Provisioner{pool: pool, now: now}
+	for _, opt := range opts {
+		opt(p)
+	}
+	return p, nil
 }
 
 // CreateTenant creates tenant with an initial empty authority policy. A zero
@@ -344,6 +365,9 @@ func validatePolicy(tenant ids.TenantID, settings, ceiling map[identity.ActionCl
 func (p *Provisioner) SetSealing(ctx context.Context, tenant ids.TenantID, mode store.SealingMode) error {
 	if !mode.Valid() {
 		return fmt.Errorf("%w: sealing mode must be off, best_effort or required", identity.ErrInvalid)
+	}
+	if mode != store.SealingOff && !p.sealing {
+		return ErrSealingNotConfigured
 	}
 	return p.inTransaction(ctx, func(u *store.UnitOfWork) error {
 		if err := p.requireTenant(ctx, u, tenant); err != nil {

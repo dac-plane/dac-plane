@@ -450,8 +450,23 @@ func TestProvisionSetPolicyCommandWritesJSON(t *testing.T) {
 }
 
 func TestProvisionSetSealingRecordsEachChangeOnce(t *testing.T) {
-	ctx, pool, p := setup(t)
-	tenant, err := p.CreateTenant(ctx, ids.TenantID{})
+	ctx, pool, unconfigured := setup(t)
+	tenant, err := unconfigured.CreateTenant(ctx, ids.TenantID{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, mode := range []store.SealingMode{store.SealingBestEffort, store.SealingRequired} {
+		if err := unconfigured.SetSealing(ctx, tenant, mode); !errors.Is(err, provision.ErrSealingNotConfigured) {
+			t.Fatalf("SetSealing(%s) without a TSA = %v, want ErrSealingNotConfigured", mode, err)
+		}
+	}
+	if err := unconfigured.SetSealing(ctx, tenant, store.SealingOff); err != nil {
+		t.Fatalf("SetSealing(off) without a TSA: %v", err)
+	}
+	if got := changes(t, ctx, pool, tenant); !slices.Equal(got, []string{"create_tenant"}) {
+		t.Fatalf("refused or unchanged modes recorded changes: %v", got)
+	}
+	p, err := provision.New(pool, time.Now, provision.WithSealing())
 	if err != nil {
 		t.Fatal(err)
 	}

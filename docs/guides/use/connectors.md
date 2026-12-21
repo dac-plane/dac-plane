@@ -91,7 +91,9 @@ approval existed no later than the TSA's time.
 2. Turn sealing on for the tenant with
    [`set-sealing`](../reference/cli.md#set-sealing):
    `best_effort` to record seals without ever holding a call, or `required`
-   to hold each approved call until its approval is sealed.
+   to hold each approved call until its approval is sealed. `set-sealing`
+   refuses either mode when the TSAs are not configured, and a replica
+   without them refuses to start while a tenant seals.
 
 A seal is requested after the approval is committed, so no request waits on
 the TSA. With `required`, a call approved while every TSA is down waits for

@@ -184,7 +184,9 @@ Sets whether the tenant seals its connector approvals with RFC 3161 timestamps (
 for a tenant that never set it, nothing is sealed. With `best_effort`, an approved call proceeds even when its
 approval has no token yet, and the record says that call has no proven lower bound. With `required`, an approved call
 waits until its approval's token verifies, and is refused if the approval has no seal or its seal will never verify.
-Sealing needs `DAC_SEALING_TSA_URLS` and `DAC_SEALING_TRUST_ANCHORS_FILE` on every replica.
+Sealing needs `DAC_SEALING_TSA_URLS` and `DAC_SEALING_TRUST_ANCHORS_FILE` on every replica. Without them,
+`set-sealing` accepts only `off`, and `dac-plane serve` refuses to start while any tenant's mode is not `off`, naming
+those tenants.
 
 ```sh
 dac-plane provision set-sealing -tenant TENANT -sealing required

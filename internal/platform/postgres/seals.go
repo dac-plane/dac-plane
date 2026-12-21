@@ -263,6 +263,33 @@ func GetSealingMode(ctx context.Context, q Querier, tenant ids.TenantID) (Sealin
 	return SealingMode(mode), nil
 }
 
+// SealingTenants lists the tenants whose sealing mode is not off. Before the
+// schema stores sealing modes, there are none.
+func SealingTenants(ctx context.Context, q Querier) ([]ids.TenantID, error) {
+	ok, err := SealsMigrated(ctx, q)
+	if err != nil || !ok {
+		return nil, err
+	}
+	rows, err := q.Query(ctx, `select tenant_id::text from tenant_sealing where mode <> 'off' order by tenant_id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var tenants []ids.TenantID
+	for rows.Next() {
+		var text string
+		if err := rows.Scan(&text); err != nil {
+			return nil, err
+		}
+		tenant, err := ids.Parse[ids.Tenant](text)
+		if err != nil {
+			return nil, err
+		}
+		tenants = append(tenants, tenant)
+	}
+	return tenants, rows.Err()
+}
+
 // ProvisionSetSealing records trusted provisioning changing a tenant's
 // sealing mode.
 const ProvisionSetSealing ProvisioningOperation = "set_sealing"
@@ -281,11 +308,20 @@ func SetSealingMode(ctx context.Context, u *UnitOfWork, tenant ids.TenantID, mod
 	if !ok {
 		return false, ErrSchemaUnavailable
 	}
+	// A tenant without a row is already off, so off only changes a row
+	// that says otherwise.
 	tag, err := u.Exec(ctx, `
-		insert into tenant_sealing (tenant_id, mode, updated_at) values ($1, $2, $3)
+		insert into tenant_sealing (tenant_id, mode, updated_at)
+		select $1, $2, $3 where $2 <> 'off'
 		on conflict (tenant_id) do update set mode = excluded.mode, updated_at = excluded.updated_at
 		where tenant_sealing.mode is distinct from excluded.mode`,
 		tenant.String(), string(mode), at)
+	if err == nil && mode == SealingOff {
+		tag, err = u.Exec(ctx, `
+			update tenant_sealing set mode = 'off', updated_at = $2
+			where tenant_id = $1 and mode <> 'off'`,
+			tenant.String(), at)
+	}
 	if err != nil {
 		return false, err
 	}
