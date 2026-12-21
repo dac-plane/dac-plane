@@ -76,6 +76,29 @@ During offboarding, remove the employee's repository access in GitHub. To
 withdraw the App's access to a private repository for everyone, remove that
 repository from the App installation.
 
+## Prove an approval came before the call { #sealed-approvals }
+
+Turn on sealing when a customer must be able to check that a person approved a
+connector call before it ran, without trusting dac-plane's own clock. Each
+approval, and each result of a call it authorized, is then time-stamped by an
+RFC 3161 time-stamping authority (TSA) you choose. The token proves that the
+approval existed no later than the TSA's time.
+
+1. Give every replica the TSAs and the roots their tokens chain to, in
+   `DAC_SEALING_TSA_URLS` and `DAC_SEALING_TRUST_ANCHORS_FILE`
+   ([configuration](../reference/configuration.md)). The TSAs are tried in
+   order; list a second one so an outage at the first does not hold calls.
+2. Turn sealing on for the tenant with
+   [`set-sealing`](../reference/cli.md#set-sealing):
+   `best_effort` to record seals without ever holding a call, or `required`
+   to hold each approved call until its approval is sealed.
+
+A seal is requested after the approval is committed, so no request waits on
+the TSA. With `required`, a call approved while every TSA is down waits for
+its seal and is not counted as used; if the approval expires first, the call
+is refused and needs a new approval. Calls that run on a standing `always`
+permission involve no approval and are not sealed.
+
 ## Deployment controls { #runtime-network-boundary }
 
 Allow the connector to reach GitHub. Restrict the runtime host to dac-plane
