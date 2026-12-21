@@ -265,10 +265,20 @@ func callConnector(ctx context.Context, pool *pgxpool.Pool, tenant ids.TenantID,
 	}
 	found := err == nil
 	existing := found && (call.Result == nil || !bound.IsZero()) && (call.State == store.CallAwaitingApproval || call.State == store.CallAuthorized)
+	// A person who denied this input under a connection grant is not asked
+	// again under it. An approval that ended any other way (it expired, its
+	// grant expired, or its seal will never verify) is asked for again.
+	personDenied := false
+	if found && call.State == store.CallDenied {
+		personDenied, err = deniedByPerson(ctx, u, tenant, call)
+		if err != nil {
+			return store.ConnectorCall{}, err
+		}
+	}
 	var grant *lifecycle.ConnectionGrant
 	exhausted := false
 	for _, g := range grants {
-		if g.Connection != connection || !slices.Contains(g.Tools, tool) || (existing && g.ID != call.ConnectionGrant) || (found && call.State == store.CallDenied && g.ID == call.ConnectionGrant) {
+		if g.Connection != connection || !slices.Contains(g.Tools, tool) || (existing && g.ID != call.ConnectionGrant) || (personDenied && g.ID == call.ConnectionGrant) {
 			continue
 		}
 		locked, err := store.GetConnectionGrantForUpdate(ctx, u, tenant, g.ID)
@@ -700,4 +710,29 @@ func ExpireConnectorApprovals(ctx context.Context, pool *pgxpool.Pool, tenant id
 		}
 	}
 	return nil
+}
+
+// deniedByPerson reports whether a denied call was refused by a person's
+// decision on its approval request, rather than by the request or its grant
+// expiring, a revocation, or a seal that will never verify.
+func deniedByPerson(ctx context.Context, u *store.UnitOfWork, tenant ids.TenantID, call store.ConnectorCall) (bool, error) {
+	native, err := store.GetAttentionNative(ctx, u, tenant, call.Provider, "connector:"+call.Operation.String())
+	if errors.Is(err, store.ErrNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	attention, err := store.GetAttention(ctx, u, tenant, native.Attention)
+	if err != nil {
+		return false, err
+	}
+	if attention.Decision.IsZero() {
+		return false, nil
+	}
+	decision, err := store.GetDecision(ctx, u, tenant, attention.Decision)
+	if err != nil {
+		return false, err
+	}
+	return decision.Kind == lifecycle.DecisionDeny, nil
 }

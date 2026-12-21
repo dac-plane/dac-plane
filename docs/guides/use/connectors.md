@@ -57,6 +57,10 @@ and shows the expected GitHub account before granting access.
    GitHub and that the call appears in the audit trail.
 3. For comments, choose **Ask** on the grant. Check the proposed repository,
    issue, and exact comment text before approving or denying the call.
+   A denial is final for that input under that grant: the agent is not asked
+   again unless you grant access again. An approval that ends without your
+   decision, because the request or the approval expired, is asked for again
+   the next time the agent makes the call.
    GitHub attributes a successful comment to the employee through the App.
    Tenant policy can enforce stricter limits than the grant.
 
@@ -98,7 +102,9 @@ approval existed no later than the TSA's time.
 A seal is requested after the approval is committed, so no request waits on
 the TSA. With `required`, a call approved while every TSA is down waits for
 its seal and is not counted as used; if the approval expires first, the call
-is refused and needs a new approval. Calls that run on a standing `always`
+is refused, and the agent's next call asks for a new approval. An approval
+whose seal will never verify is handled the same way. Calls that run on a
+standing `always`
 permission involve no approval and are not sealed.
 
 ## Deployment controls { #runtime-network-boundary }

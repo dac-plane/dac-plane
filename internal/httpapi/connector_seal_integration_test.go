@@ -223,3 +223,93 @@ func TestRequiredSealingRefusesAnApprovalThatExpiredUnsealed(t *testing.T) {
 		t.Fatalf("approval seal = %q, want still pending", state)
 	}
 }
+
+// TestAnEndedApprovalIsAskedForAgain checks that a new call with the same
+// input asks for a new approval when the last one ended without a person
+// refusing it, while the ended call itself stays denied (ADR-0035).
+func TestAnEndedApprovalIsAskedForAgain(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		mode store.SealingMode
+		end  func(t *testing.T, s *surface, submission httpapi.SubmissionBody, wire *wiretest.Wire, pending store.ConnectorCall, input json.RawMessage, grant identity.AuthorityGrant)
+	}{
+		{"its grant expired", store.SealingOff, func(t *testing.T, s *surface, submission httpapi.SubmissionBody, _ *wiretest.Wire, pending store.ConnectorCall, input json.RawMessage, grant identity.AuthorityGrant) {
+			t.Helper()
+			if _, err := s.pool.Exec(s.ctx, `update authority_grant set expires_at = issued_at + interval '1 microsecond' where tenant_id = $1 and grant_id = $2`, s.tenant.String(), grant.ID.String()); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := application.ResumeConnectorCall(s.ctx, s.pool, s.tenant, submission.Attempt.ID, pending.Operation, input); !errors.Is(err, application.ErrConnectorDenied) {
+				t.Fatalf("call on an expired grant = %v, want ErrConnectorDenied", err)
+			}
+		}},
+		{"its seal will never verify", store.SealingRequired, func(t *testing.T, s *surface, submission httpapi.SubmissionBody, wire *wiretest.Wire, pending store.ConnectorCall, input json.RawMessage, _ identity.AuthorityGrant) {
+			t.Helper()
+			if err := sealWorker(t, s, wire, tsatest.New(t)).Seal(s.ctx); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := application.ResumeConnectorCall(s.ctx, s.pool, s.tenant, submission.Attempt.ID, pending.Operation, input, application.WithSealAnchors(tsatest.New(t).Anchors)); !errors.Is(err, application.ErrConnectorDenied) {
+				t.Fatalf("call on an untrusted seal = %v, want ErrConnectorDenied", err)
+			}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, submission, wire, pending, input, grant := sealedApproval(t, tc.mode)
+			tc.end(t, s, submission, wire, pending, input, grant)
+			if c, err := store.GetConnectorCall(s.ctx, s.pool, s.tenant, pending.Operation); err != nil || c.State != store.CallDenied {
+				t.Fatalf("ended call = %+v, %v; want denied", c, err)
+			}
+			retry, err := application.CallConnector(s.ctx, s.pool, s.tenant, submission.Attempt.ID, pending.Connection, "get_issue", input)
+			if !errors.Is(err, application.ErrConnectorApprovalPending) || retry.Operation == pending.Operation || retry.ConnectionGrant != pending.ConnectionGrant {
+				t.Fatalf("new call = %+v, %v; want a new approval request under the same connection grant", retry, err)
+			}
+			if _, err := application.ResumeConnectorCall(s.ctx, s.pool, s.tenant, submission.Attempt.ID, pending.Operation, input); !errors.Is(err, application.ErrConnectorDenied) {
+				t.Fatalf("resuming the ended call = %v, want ErrConnectorDenied", err)
+			}
+		})
+	}
+}
+
+// TestApprovalRequestEndings checks that an approval request that expired is
+// asked for again, while one a person denied is final under its grant.
+func TestApprovalRequestEndings(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		again bool
+	}{{"expired", true}, {"denied by a person", false}} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := newSurface(t)
+			submission := decodeInto[httpapi.SubmissionBody](t, s.do(t, call{method: "POST", path: "/tasks", as: "owner", key: "task", body: s.submitBody()}), 201)
+			c, _, _ := prepareConnectorReview(t, s, submission)
+			reviewGrant(t, s, submission.Task.ID, c, identity.PermissionAsk)
+			input := json.RawMessage(`{"repo":"private/repository","number":7}`)
+			pending, err := application.CallConnector(s.ctx, s.pool, s.tenant, submission.Attempt.ID, c.ID, "get_issue", input)
+			if !errors.Is(err, application.ErrConnectorApprovalPending) {
+				t.Fatal(err)
+			}
+			if tc.again {
+				if _, err := s.pool.Exec(s.ctx, `update attention_request set expires_at = created_at + interval '1 microsecond' where tenant_id = $1 and operation_id = $2`, s.tenant.String(), pending.Operation.String()); err != nil {
+					t.Fatal(err)
+				}
+				if err := application.ExpireConnectorApprovals(s.ctx, s.pool, s.tenant); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				open, err := store.ListOpenAttentionByAttempt(s.ctx, s.pool, s.tenant, submission.Attempt.ID)
+				if err != nil || len(open) != 1 {
+					t.Fatalf("approval request: %+v %v", open, err)
+				}
+				s.do(t, call{method: "POST", path: "/attention/" + open[0].ID.String() + "/decisions", as: "owner", key: "deny", ifMatch: `"1"`, body: httpapi.DecisionRequest{Kind: lifecycle.DecisionDeny}}).want(t, 201)
+			}
+			if ended, err := store.GetConnectorCall(s.ctx, s.pool, s.tenant, pending.Operation); err != nil || ended.State != store.CallDenied {
+				t.Fatalf("ended call = %+v, %v; want denied", ended, err)
+			}
+			retry, err := application.CallConnector(s.ctx, s.pool, s.tenant, submission.Attempt.ID, c.ID, "get_issue", input)
+			if tc.again && (!errors.Is(err, application.ErrConnectorApprovalPending) || retry.Operation == pending.Operation) {
+				t.Fatalf("new call after an expired request = %+v, %v; want a new approval request", retry, err)
+			}
+			if !tc.again && !errors.Is(err, application.ErrConnectorDenied) {
+				t.Fatalf("new call after a person denied it = %v, want ErrConnectorDenied", err)
+			}
+		})
+	}
+}
