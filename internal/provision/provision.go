@@ -349,7 +349,11 @@ func (p *Provisioner) SetSealing(ctx context.Context, tenant ids.TenantID, mode 
 		if err := p.requireTenant(ctx, u, tenant); err != nil {
 			return err
 		}
-		return store.SetSealingMode(ctx, u, tenant, mode, p.now().UTC())
+		changed, err := store.SetSealingMode(ctx, u, tenant, mode, p.now().UTC())
+		if err != nil || !changed {
+			return err
+		}
+		return store.RecordProvisioningChange(ctx, u, store.ProvisioningChange{Operation: store.ProvisionSetSealing, Tenant: tenant})
 	})
 }
 

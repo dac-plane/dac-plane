@@ -52,15 +52,27 @@ CREATE TABLE tenant_sealing (
   updated_at timestamptz NOT NULL
 );
 
+-- Trusted provisioning gains setting a tenant's sealing mode, recorded like
+-- every other provisioning operation.
+ALTER TABLE provisioning_change DROP CONSTRAINT provisioning_change_operation;
+ALTER TABLE provisioning_change
+  ADD CONSTRAINT provisioning_change_operation CHECK (operation IN ('create_tenant','create_principal','bind_identity','unbind_identity','grant_reader','revoke_reader','register_provider','bind_adapter','unbind_adapter','qualify_harness','set_policy','set_sealing'));
+
 -- +goose Down
-LOCK TABLE authority_seal IN ACCESS EXCLUSIVE MODE;
+LOCK TABLE authority_seal, provisioning_change IN ACCESS EXCLUSIVE MODE;
 -- +goose StatementBegin
 DO $$ BEGIN
   IF EXISTS (SELECT FROM authority_seal) THEN
     RAISE EXCEPTION 'cannot downgrade while authority seals exist';
   END IF;
+  IF EXISTS (SELECT 1 FROM provisioning_change WHERE operation = 'set_sealing') THEN
+    RAISE EXCEPTION 'cannot downgrade while sealing mode changes exist';
+  END IF;
 END $$;
 -- +goose StatementEnd
+ALTER TABLE provisioning_change DROP CONSTRAINT provisioning_change_operation;
+ALTER TABLE provisioning_change
+  ADD CONSTRAINT provisioning_change_operation CHECK (operation IN ('create_tenant','create_principal','bind_identity','unbind_identity','grant_reader','revoke_reader','register_provider','bind_adapter','unbind_adapter','qualify_harness','set_policy'));
 DROP TABLE tenant_sealing;
 DROP TABLE authority_seal;
 DROP FUNCTION authority_seal_settles_once();

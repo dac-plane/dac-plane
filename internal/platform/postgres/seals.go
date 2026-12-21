@@ -263,23 +263,31 @@ func GetSealingMode(ctx context.Context, q Querier, tenant ids.TenantID) (Sealin
 	return SealingMode(mode), nil
 }
 
-// SetSealingMode records the tenant's sealing mode. It does not touch the
-// authority policy, so grants already issued stay valid.
-func SetSealingMode(ctx context.Context, u *UnitOfWork, tenant ids.TenantID, mode SealingMode, at time.Time) error {
+// ProvisionSetSealing records trusted provisioning changing a tenant's
+// sealing mode.
+const ProvisionSetSealing ProvisioningOperation = "set_sealing"
+
+// SetSealingMode records the tenant's sealing mode and reports whether it
+// changed. It does not touch the authority policy, so grants already issued
+// stay valid.
+func SetSealingMode(ctx context.Context, u *UnitOfWork, tenant ids.TenantID, mode SealingMode, at time.Time) (bool, error) {
 	if tenant.IsZero() || !mode.Valid() {
-		return errors.New("sealing: a tenant and a mode of off, best_effort or required are required")
+		return false, errors.New("sealing: a tenant and a mode of off, best_effort or required are required")
 	}
 	ok, err := SealsMigrated(ctx, u)
 	if err != nil {
-		return err
+		return false, err
 	}
 	if !ok {
-		return ErrSchemaUnavailable
+		return false, ErrSchemaUnavailable
 	}
-	_, err = u.Exec(ctx, `
+	tag, err := u.Exec(ctx, `
 		insert into tenant_sealing (tenant_id, mode, updated_at) values ($1, $2, $3)
 		on conflict (tenant_id) do update set mode = excluded.mode, updated_at = excluded.updated_at
 		where tenant_sealing.mode is distinct from excluded.mode`,
 		tenant.String(), string(mode), at)
-	return err
+	if err != nil {
+		return false, err
+	}
+	return tag.RowsAffected() == 1, nil
 }

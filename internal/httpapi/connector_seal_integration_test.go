@@ -34,7 +34,8 @@ func sealedApproval(t *testing.T, mode store.SealingMode) (*surface, httpapi.Sub
 	c, wire, _ := prepareConnectorReview(t, s, submission)
 	reviewGrant(t, s, submission.Task.ID, c, identity.PermissionAsk)
 	s.seed(t, func(u *store.UnitOfWork) error {
-		return store.SetSealingMode(s.ctx, u, s.tenant, mode, time.Now().UTC())
+		_, err := store.SetSealingMode(s.ctx, u, s.tenant, mode, time.Now().UTC())
+		return err
 	})
 	input, err := contracts.CanonicalJSON(json.RawMessage(`{"repo":"private/repository","number":7}`))
 	if err != nil {
