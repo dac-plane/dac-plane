@@ -184,3 +184,18 @@ func TestSealingOffRecordsNoSeal(t *testing.T) {
 		t.Fatalf("sealing off recorded a seal: %q", state)
 	}
 }
+
+func TestRequiredSealingRefusesAnApprovalThatExpiredUnsealed(t *testing.T) {
+	s, submission, _, pending, input, grant := sealedApproval(t, store.SealingRequired)
+	if _, err := s.pool.Exec(s.ctx, `update authority_grant set expires_at = issued_at + interval '1 microsecond' where tenant_id = $1 and grant_id = $2`, s.tenant.String(), grant.ID.String()); err != nil {
+		t.Fatal(err)
+	}
+	for i := range 2 {
+		if _, err := application.ResumeConnectorCall(s.ctx, s.pool, s.tenant, submission.Attempt.ID, pending.Operation, input); !errors.Is(err, application.ErrConnectorDenied) {
+			t.Fatalf("call %d on an expired, unsealed approval = %v, want ErrConnectorDenied", i+1, err)
+		}
+	}
+	if state := sealState(t, s, store.SealGrant, grant.ID.Untyped()); state != store.SealPending {
+		t.Fatalf("approval seal = %q, want still pending", state)
+	}
+}

@@ -100,6 +100,12 @@ func checkApprovalSeal(ctx context.Context, u *store.UnitOfWork, grant identity.
 	switch seal.State {
 	case store.SealPending:
 		if mode == store.SealingRequired {
+			if !now.Before(grant.ExpiresAt) {
+				// No seal can make an expired approval usable: leave it to
+				// identity.Authorize, which refuses it as expired, rather
+				// than keep the gateway waiting on it.
+				return nil
+			}
 			return ErrConnectorApprovalNotSealed
 		}
 		return store.SettleSeal(ctx, u, grant.Tenant, store.SealGrant, grant.ID.Untyped(), store.SealUnsealed, nil, time.Time{}, now)

@@ -310,6 +310,17 @@ func callConnector(ctx context.Context, pool *pgxpool.Pool, tenant ids.TenantID,
 	} else {
 		call = store.ConnectorCall{Tenant: tenant, Operation: operation, Attempt: attempt, Task: task.ID, Connection: connection, ConnectionGrant: grant.ID, Provider: c.Provider, Tool: tool, Input: input, InputDigest: request.InputDigest, CreatedAt: now, UpdatedAt: now}
 	}
+	// denyApproval refuses a call awaiting approval whose approval can no
+	// longer be used: expired, revoked, issued under an older policy, or with
+	// a seal that will never verify. The call is settled denied with the
+	// refused use, so a retry is refused at the denied check above instead of
+	// recording the use again, and the call needs a new approval.
+	denyApproval := func() (store.ConnectorCall, error) {
+		if err := store.DecideConnectorCall(ctx, u, tenant, call.Operation, nil, now); err != nil {
+			return call, err
+		}
+		return deny()
+	}
 	var authority *identity.AuthorityGrant
 	if policy.Effective(request.Action) == identity.PermissionAlways {
 		id, err := ids.New[ids.Grant]()
@@ -399,14 +410,8 @@ func callConnector(ctx context.Context, pool *pgxpool.Pool, tenant ids.TenantID,
 		// allows (ADR-0035); a grant the policy issued without asking
 		// anyone is not an approval and carries no seal.
 		if err := checkApprovalSeal(ctx, u, *authority, options.sealAnchors, now); errors.Is(err, ErrConnectorDenied) {
-			// Recorded like any other refused use, so the audit shows it. The
-			// call is settled denied, so a retry is refused without recording
-			// the use again; this approval never verifies and the call needs a
-			// new one.
-			if err := store.DecideConnectorCall(ctx, u, tenant, call.Operation, nil, now); err != nil {
-				return call, err
-			}
-			return deny()
+			// Recorded like any other refused use, so the audit shows it.
+			return denyApproval()
 		} else if err != nil {
 			return call, err
 		}
@@ -416,6 +421,9 @@ func callConnector(ctx context.Context, pool *pgxpool.Pool, tenant ids.TenantID,
 		return call, err
 	}
 	if use.Outcome != identity.UseAllowed {
+		if existing && authority.Mode == identity.GrantAllowOnce {
+			return denyApproval()
+		}
 		return deny()
 	}
 	if retired != nil {
