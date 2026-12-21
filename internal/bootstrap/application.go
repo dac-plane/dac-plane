@@ -4,7 +4,9 @@ package bootstrap
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
+	"os"
 	"sync"
 	"sync/atomic"
 
@@ -14,6 +16,7 @@ import (
 	"github.com/dac-plane/dac-plane/internal/contracts"
 	"github.com/dac-plane/dac-plane/internal/ids"
 	store "github.com/dac-plane/dac-plane/internal/platform/postgres"
+	"github.com/dac-plane/dac-plane/internal/rfc3161"
 	"github.com/dac-plane/dac-plane/internal/worker"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -71,6 +74,15 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*Applicat
 			return gatewayTokens.Access(cfg.ConnectorGatewayURL, tenant, attempt)
 		}))
 	}
+	if len(cfg.SealingTSAURLs) > 0 {
+		sealer, err := newSealer(cfg)
+		if err != nil {
+			adapters.Close()
+			pool.Close()
+			return nil, err
+		}
+		options = append(options, worker.WithSealer(sealer))
+	}
 	dispatchWorker, err := worker.New(pool, logger.With("component", "worker"), nil, worker.DefaultConfig(), "dac-plane-"+ownerID.String(), options...)
 	if err != nil {
 		adapters.Close()
@@ -120,4 +132,18 @@ func (application *Application) Close() {
 		}
 		application.pool.Close()
 	})
+}
+
+// newSealer reads the sealing trust anchors and builds the worker's sealer
+// (ADR-0035).
+func newSealer(cfg config.Config) (*worker.Sealer, error) {
+	data, err := os.ReadFile(cfg.SealingTrustAnchorsFile)
+	if err != nil {
+		return nil, errors.New("cannot read DAC_SEALING_TRUST_ANCHORS_FILE")
+	}
+	anchors, err := rfc3161.ParseAnchors(data)
+	if err != nil {
+		return nil, fmt.Errorf("DAC_SEALING_TRUST_ANCHORS_FILE: %w", err)
+	}
+	return worker.NewSealer(cfg.SealingTSAURLs, anchors)
 }

@@ -298,6 +298,14 @@ func decide(ctx context.Context, u *unit, cmd DecideAttention) (json.RawMessage,
 		if err := store.RecordAuthorityChange(ctx, u.uow, grant, "issue", grantTr); err != nil {
 			return nil, err
 		}
+		if connectorCall != nil {
+			// ADR-0035: the grant as issued, before any retirement or
+			// revocation, is stored for sealing in the transaction that
+			// issues it. The token is requested after commit.
+			if err := sealGrantAsIssued(ctx, u.uow, grant, cmd.At); err != nil {
+				return nil, err
+			}
+		}
 		view.GrantID = grant.ID.String()
 	}
 	if connectorCall != nil {
