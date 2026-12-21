@@ -129,3 +129,50 @@ func TestPersistenceSealNeedsItsRecord(t *testing.T) {
 		t.Fatal("InsertPendingSeal() accepted a seal for a grant that does not exist")
 	}
 }
+
+func TestListPendingSealsPutsApprovalsBeforeResults(t *testing.T) {
+	ctx, pool := setupTestDB(t)
+	f := seedConnectorTenant(t, ctx, pool)
+	c := createActiveConnection(t, ctx, pool, f)
+	at := time.Now().UTC().Truncate(time.Microsecond)
+	task := createTaskInTx(t, ctx, pool, f.tenantFixture, at)
+	var attempt lifecycle.Attempt
+	inTx(t, ctx, pool, func(uow *store.UnitOfWork) { attempt = createAttempt(t, ctx, uow, f.tenantFixture, task, 1, at) })
+	grant, err := lifecycle.NewConnectionGrant(mustID[ids.ConnGrant](t), c, f.principal, lifecycle.ConnectionGrantTerms{
+		Task: task.ID, Tools: []string{"get_issue"}, Permission: identity.PermissionAsk, CallLimit: 1, ExpiresAt: at.Add(time.Hour),
+	}, at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	input := []byte(`{"number":1}`)
+	call := store.ConnectorCall{
+		Tenant: f.tenant, Operation: mustID[ids.Operation](t), Attempt: attempt.ID, Task: task.ID, Connection: c.ID,
+		ConnectionGrant: grant.ID, Provider: f.connector, Tool: "get_issue", Input: input, InputDigest: identity.DigestOf(input),
+		State: store.CallAwaitingApproval, CreatedAt: at,
+	}
+	inTx(t, ctx, pool, func(uow *store.UnitOfWork) {
+		if err := store.InsertConnectionGrant(ctx, uow, grant); err != nil {
+			t.Fatal(err)
+		}
+		if err := store.InsertConnectorCall(ctx, uow, call); err != nil {
+			t.Fatal(err)
+		}
+	})
+
+	uow, _ := store.Begin(ctx, pool)
+	defer func() { _ = uow.Rollback(ctx) }()
+	approvals := seedGrants(t, ctx, f.tenantFixture, uow, at, 1)
+	// The result's seal is older, but the approval is the one whose grant
+	// expires while it waits.
+	result := store.Seal{Tenant: f.tenant, Kind: store.SealConnectorResult, Record: call.Operation.Untyped(), Bytes: []byte(`{"result":1}`), CreatedAt: at}
+	approval := store.Seal{Tenant: f.tenant, Kind: store.SealGrant, Record: approvals[0].ID.Untyped(), Bytes: []byte(`{"grant":1}`), CreatedAt: at.Add(time.Minute)}
+	for _, s := range []store.Seal{result, approval} {
+		if err := store.InsertPendingSeal(ctx, uow, s); err != nil {
+			t.Fatalf("InsertPendingSeal(%s) error = %v", s.Kind, err)
+		}
+	}
+	listed, err := store.ListPendingSeals(ctx, uow, f.tenant, 10)
+	if err != nil || len(listed) != 2 || listed[0].Kind != store.SealGrant || listed[1].Kind != store.SealConnectorResult {
+		t.Fatalf("ListPendingSeals() = %+v, %v; want the approval first", listed, err)
+	}
+}

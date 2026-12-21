@@ -5,7 +5,9 @@ import (
 	"context"
 	"crypto/sha256"
 	"net/http"
+	"errors"
 	"net/http/httptest"
+	"sync/atomic"
 	"testing"
 
 	"github.com/dac-plane/dac-plane/internal/rfc3161"
@@ -78,5 +80,38 @@ func TestNewSealerNeedsAuthoritiesAndAnchors(t *testing.T) {
 	}
 	if _, err := NewSealer([]string{"https://tsa.example/"}, rfc3161.Anchors{}); err == nil {
 		t.Fatal("NewSealer accepted no anchors")
+	}
+}
+
+func TestSealerAsksAFailedAuthorityOncePerPass(t *testing.T) {
+	tsa := tsatest.New(t)
+	var downCalls atomic.Int32
+	down := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		downCalls.Add(1)
+		http.Error(w, "down", http.StatusServiceUnavailable)
+	}))
+	defer down.Close()
+	up := httptest.NewServer(tsa)
+	defer up.Close()
+	s, err := NewSealer([]string{down.URL, up.URL}, tsa.Anchors)
+	if err != nil {
+		t.Fatal(err)
+	}
+	failed := map[string]bool{}
+	for range 3 {
+		if _, err := s.stamp(context.Background(), sealedBytes, failed); err != nil {
+			t.Fatalf("stamp = %v", err)
+		}
+	}
+	if n := downCalls.Load(); n != 1 {
+		t.Fatalf("the failed authority was asked %d times in one pass, want 1", n)
+	}
+
+	up.Close()
+	if _, err := s.stamp(context.Background(), sealedBytes, failed); err == nil {
+		t.Fatal("stamp succeeded with every authority down")
+	}
+	if _, err := s.stamp(context.Background(), sealedBytes, failed); !errors.Is(err, errNoAuthority) {
+		t.Fatalf("stamp after every authority failed = %v, want errNoAuthority", err)
 	}
 }

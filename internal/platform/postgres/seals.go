@@ -204,7 +204,7 @@ func ListPendingSeals(ctx context.Context, q Querier, tenant ids.TenantID, limit
 	}
 	rows, err := q.Query(ctx, `
 		select record_kind, record_id, sealed_bytes, created_at from authority_seal
-		where tenant_id = $1 and state = 'pending' order by created_at limit $2`, tenant.String(), limit)
+		where tenant_id = $1 and state = 'pending' order by record_kind = 'grant' desc, created_at limit $2`, tenant.String(), limit)
 	if err != nil {
 		return nil, err
 	}
