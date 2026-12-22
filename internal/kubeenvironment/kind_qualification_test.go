@@ -13,12 +13,15 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
+	"net/http/httptrace"
 	"net/netip"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -176,6 +179,61 @@ func qualificationHTTPClient(t *testing.T, pem []byte) *http.Client {
 	return &http.Client{Transport: &http.Transport{TLSClientConfig: &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12}}}
 }
 
+// dialTrace records how far the latest exec dial got, so a failure shows
+// whether it stalled in DNS, TCP connect, TLS or the upgrade response. It
+// records addresses and errors only: no headers, token or payload.
+type dialTrace struct {
+	start    time.Time
+	mu       sync.Mutex
+	attempts int
+	events   []string
+}
+
+func traceDial(ctx context.Context) (context.Context, *dialTrace) {
+	d := &dialTrace{start: time.Now()}
+	return httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
+		DNSStart: func(info httptrace.DNSStartInfo) { d.add("DNS lookup started for %s", info.Host) },
+		DNSDone: func(info httptrace.DNSDoneInfo) {
+			addrs := make([]string, 0, len(info.Addrs))
+			for _, addr := range info.Addrs {
+				addrs = append(addrs, addr.String())
+			}
+			d.add("DNS lookup done: %s, error %v", strings.Join(addrs, " "), info.Err)
+		},
+		ConnectStart: func(network, addr string) { d.add("%s connect to %s started", network, addr) },
+		ConnectDone: func(network, addr string, err error) {
+			d.add("%s connect to %s done, error %v", network, addr, err)
+		},
+		TLSHandshakeStart: func() { d.add("TLS handshake started") },
+		TLSHandshakeDone: func(_ tls.ConnectionState, err error) {
+			d.add("TLS handshake done, error %v", err)
+		},
+		WroteRequest:         func(info httptrace.WroteRequestInfo) { d.add("upgrade request written, error %v", info.Err) },
+		GotFirstResponseByte: func() { d.add("upgrade response started") },
+	}), d
+}
+
+// attempt starts a new dial attempt and keeps only its events, so retries on
+// a refused connection cannot grow the trace.
+func (d *dialTrace) attempt() {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.attempts++
+	d.events = d.events[:0]
+}
+
+func (d *dialTrace) add(format string, args ...any) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.events = append(d.events, fmt.Sprintf("%7.3fs ", time.Since(d.start).Seconds())+fmt.Sprintf(format, args...))
+}
+
+func (d *dialTrace) String() string {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return fmt.Sprintf("dial attempt %d (times since the first attempt):\n%s", d.attempts, strings.Join(d.events, "\n"))
+}
+
 func TestKindExecClient(t *testing.T) {
 	if os.Getenv("KUBE_QUALIFICATION_IN_POD") != "1" {
 		t.Skip("run inside the qualification runtime pod")
@@ -186,10 +244,17 @@ func TestKindExecClient(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 25*time.Second)
 	defer cancel()
+	ctx, trace := traceDial(ctx)
+	t.Cleanup(func() {
+		if t.Failed() {
+			t.Logf("exec dial trace:\n%s", trace)
+		}
+	})
 	options := &websocket.DialOptions{
 		HTTPClient: qualificationHTTPClient(t, config.CA),
 		HTTPHeader: http.Header{"Authorization": {"Bearer " + config.Token}},
 	}
+	trace.attempt()
 	conn, _, err := websocket.Dial(ctx, config.URL, options)
 	// The pod readiness probe reaches the pod IP directly. Service routing
 	// can still be converging when the runtime pod first tries the ClusterIP.
@@ -199,6 +264,7 @@ func TestKindExecClient(t *testing.T) {
 			t.Fatalf("exec Service did not become reachable: %v (%v)", ctx.Err(), err)
 		case <-time.After(250 * time.Millisecond):
 		}
+		trace.attempt()
 		conn, _, err = websocket.Dial(ctx, config.URL, options)
 	}
 	if err != nil {
