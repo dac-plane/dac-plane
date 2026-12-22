@@ -115,7 +115,9 @@ func TestBackupAndRestore(t *testing.T) {
 	attention := h.waitAttention()
 	answered := h.answer(attention)
 	h.assertAnswerDelivered(submitted.Operation.ID, answered)
-	before := h.waitTask(submitted.Task.ID, lifecycle.TaskReadyForReview)
+	h.waitTask(submitted.Task.ID, lifecycle.TaskReadyForReview)
+	h.waitAttemptSettled(submitted.Attempt.ID)
+	before := h.task(submitted.Task.ID)
 	artifact := before.body.Revisions[0].Revision.Artifacts[0]
 	metadataBefore := h.artifactMetadata(artifact)
 	externalBefore := h.artifactEvidence(artifact)
@@ -379,6 +381,17 @@ func (h *harness) outboxState(operation ids.OperationID) string {
 func (h *harness) waitOperationState(operation ids.OperationID, state lifecycle.OperationState) {
 	h.wait("operation "+string(state), func() bool {
 		return h.operationState(operation) == string(state)
+	})
+}
+
+// waitAttemptSettled waits until no queued work is left for the attempt and no
+// worker holds it. Reaching ready_for_review queues the environment stop, and
+// its dispatch still writes the attempt, which would move updated_at under a
+// snapshot taken before it finished.
+func (h *harness) waitAttemptSettled(attempt ids.AttemptID) {
+	h.wait("attempt settled", func() bool {
+		return h.sql(fmt.Sprintf(`select (select count(*) from outbox where attempt_id='%[1]s'::uuid and status<>'done' and exhausted_at is null)
+			+ (select count(*) from attempt where attempt_id='%[1]s'::uuid and lease_owner is not null)`, attempt)) == "0"
 	})
 }
 
