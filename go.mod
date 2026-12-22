@@ -7,7 +7,7 @@ toolchain go1.27.5
 require (
 	github.com/coder/websocket v1.8.17
 	github.com/coreos/go-oidc/v3 v3.22.0
-	github.com/dac-plane/dac-plane/adapterkit v0.7.0 // x-release-please-version
+	github.com/dac-plane/dac-plane/adapterkit v0.8.0 // x-release-please-version
 	github.com/digitorus/pkcs7 v0.0.0-20260914070511-d678ea5ea03f
 	github.com/digitorus/timestamp v0.0.0-20260914073129-b4b58b92aa51
 	github.com/go-jose/go-jose/v4 v4.1.9
