@@ -382,6 +382,9 @@ func submit(ctx context.Context, u *unit, cmd SubmitTask) (json.RawMessage, erro
 	if _, _, err := store.InsertAttempt(ctx, u.uow, attempt); err != nil {
 		return nil, err
 	}
+	if err := RecordAttemptStart(ctx, u.uow, tenant, attempt.ID, cmd.At); err != nil {
+		return nil, err
+	}
 
 	budgetID, err := ids.New[ids.Budget]()
 	if err != nil {

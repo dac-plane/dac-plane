@@ -37,7 +37,8 @@
         "authority_grant",
         "agent",
         "connection",
-        "connection_grant"
+        "connection_grant",
+        "attempt_exposure"
       ]
     },
     "record_id": {

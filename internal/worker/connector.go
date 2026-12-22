@@ -111,11 +111,17 @@ func (w *Worker) connectorRow(ctx context.Context, tenant ids.TenantID, row stor
 		return err
 	}
 	if result != nil {
-		if _, err := store.RecordConnectorResult(ctx, u, tenant, *result); err != nil {
+		replayed, err := store.RecordConnectorResult(ctx, u, tenant, *result)
+		if err != nil {
 			return err
 		}
 		if err := application.SealConnectorResult(ctx, u, tenant, call.Operation, time.Now().UTC()); err != nil {
 			return err
+		}
+		if !replayed {
+			if err := application.RecordConnectorExposure(ctx, u, call, *result, time.Now().UTC()); err != nil {
+				return err
+			}
 		}
 		tr, err := w.transition(op.Version, time.Now().UTC())
 		if err != nil {
@@ -195,11 +201,17 @@ func (w *Worker) reconcileConnector(ctx context.Context, call store.ConnectorCal
 	if _, _, err := store.ApplyOperation(ctx, u, call.Tenant, op.ID, lifecycle.OperationReconcile, lifecycle.OperationSucceeded, tr); err != nil {
 		return err
 	}
-	if _, err := store.RecordConnectorResult(ctx, u, call.Tenant, result); err != nil {
+	replayed, err := store.RecordConnectorResult(ctx, u, call.Tenant, result)
+	if err != nil {
 		return err
 	}
 	if err := application.SealConnectorResult(ctx, u, call.Tenant, call.Operation, time.Now().UTC()); err != nil {
 		return err
+	}
+	if !replayed {
+		if err := application.RecordConnectorExposure(ctx, u, call, result, time.Now().UTC()); err != nil {
+			return err
+		}
 	}
 	return u.Commit(ctx)
 }

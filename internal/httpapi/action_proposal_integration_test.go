@@ -100,6 +100,48 @@ func TestActionProposalOverHTTP(t *testing.T) {
 			body: httpapi.DecisionRequest{Kind: lifecycle.DecisionDeny}}).want(t, http.StatusCreated)
 	})
 	read("owner").want(t, http.StatusNotFound)
+	// The attempt's exposure (schema 26) is refused first; schema 24's own
+	// refusal is covered by TestActionProposalRefusesDowngrade.
+	if err := downgradeProposalSchema(t, s); err == nil ||
+		!strings.Contains(err.Error(), "cannot downgrade while attempt exposure exists") {
+		t.Fatalf("downgrade with a stored proposal = %v", err)
+	}
+}
+
+// TestActionProposalRefusesDowngrade keeps a stored proposal: schema 24 goes
+// down only while none exists. It stores the proposal on schema 25, where no
+// attempt records exposure, so the refusal is schema 24's own.
+func TestActionProposalRefusesDowngrade(t *testing.T) {
+	s := newSurface(t)
+	db, err := sql.Open("pgx", s.databaseURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+	migrator, err := migrations.NewProvider(db, migrations.Source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := migrator.DownTo(s.ctx, 25); err != nil {
+		t.Fatal(err)
+	}
+	sub := decodeInto[httpapi.SubmissionBody](t, s.do(t, call{method: "POST", path: "/tasks", as: "owner", key: "approval", body: s.submitBody()}), http.StatusCreated)
+	rt := s.dispatch(t, sub.Operation.ID)
+	proposal := wire.ActionProposal{Action: "fs.write", Path: "/workspace/result.txt", EvidenceDigest: string(identity.DigestOf([]byte("provider input")))}
+	s.observe(t, rt, sub,
+		row(1, contracts.EntryRuntimeStarted, contracts.RuntimeStarted{NativeRef: "session-1"}),
+		row(2, contracts.EntryAttentionRequested, contracts.AttentionRequested{
+			NativeRef: "approval-1", Kind: lifecycle.AttentionActionApproval, Action: "fs.write",
+			ActionDigest: identity.Digest(proposal.Digest()), ExpiresAt: time.Now().Add(time.Hour),
+			Scope: identity.Scope{Class: identity.ScopeGlobal},
+		}),
+		row(3, contracts.EntryToolEffect, contracts.ActionEffect{NativeRef: "approval-1", Proposal: proposal}),
+	)
+	list := decodeInto[httpapi.AttentionListBody](t, s.do(t, call{method: "GET", path: "/attention", as: "owner"}), http.StatusOK)
+	if len(list.Attention) != 1 {
+		t.Fatalf("open attention = %v, want one request", list.Attention)
+	}
+	s.do(t, call{method: "GET", path: "/attention/" + list.Attention[0].ID.String() + "/action-proposal", as: "owner"}).want(t, http.StatusOK)
 	if err := downgradeProposalSchema(t, s); err == nil ||
 		!strings.Contains(err.Error(), "cannot downgrade while attention action proposals exist") {
 		t.Fatalf("downgrade with a stored proposal = %v", err)

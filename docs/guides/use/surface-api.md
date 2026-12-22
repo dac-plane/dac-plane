@@ -78,6 +78,11 @@ both feeds emit `record_kind: attention_request`, `event: create`, `record_versi
 `to_state: pending` before the attempt's `waiting_input` event. Use the event's `record_id` to read the new
 request and update an inbox.
 
+Each entry in an attempt's [exposure record](connectors.md#attempt-exposure) emits `record_kind: attempt_exposure`
+with the attempt's id as `record_id`. The `event` is the entry's kind (`brief`, `channel`, `connector_result` or
+`recovery_context`), `from_state` and `to_state` are its level (`observed` or `unknown`), and `record_version` counts
+the attempt's entries. No event names a connection, tool, channel or digest.
+
 Read them as pages of JSON, up to `limit` (default 100, at most 500) at a time, and pass the last page's
 `next_cursor` as `after` to continue:
 
