@@ -211,3 +211,33 @@ func TestConnectorGatewayConfigurationRequiresPairedSecretsAndHTTPS(t *testing.T
 		})
 	}
 }
+
+func TestSealingConfigurationRequiresURLsAndAnchorsTogether(t *testing.T) {
+	for _, tc := range []struct {
+		name, urls, anchors string
+		valid               bool
+		want                int
+	}{
+		{"disabled", "", "", true, 0},
+		{"one authority", "https://tsa.example/tsr", "/etc/dac/tsa-roots.pem", true, 1},
+		{"two authorities", "https://a.example/tsr, http://b.example/", "/etc/dac/tsa-roots.pem", true, 2},
+		{"missing anchors", "https://tsa.example/tsr", "", false, 0},
+		{"missing URLs", "", "/etc/dac/tsa-roots.pem", false, 0},
+		{"credentials", "https://user:secret@tsa.example/tsr", "/etc/dac/tsa-roots.pem", false, 0},
+		{"not http", "ftp://tsa.example/", "/etc/dac/tsa-roots.pem", false, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			values := map[string]string{databaseURLEnv: "postgres://localhost/dac", "DAC_SEALING_TSA_URLS": tc.urls, "DAC_SEALING_TRUST_ANCHORS_FILE": tc.anchors}
+			cfg, err := Load(mapLookup(values))
+			if (err == nil) != tc.valid {
+				t.Fatalf("valid=%v error=%v", tc.valid, err)
+			}
+			if err != nil && strings.Contains(err.Error(), "secret") {
+				t.Fatal("configuration error exposed a credential")
+			}
+			if len(cfg.SealingTSAURLs) != tc.want {
+				t.Fatalf("SealingTSAURLs = %v, want %d", cfg.SealingTSAURLs, tc.want)
+			}
+		})
+	}
+}

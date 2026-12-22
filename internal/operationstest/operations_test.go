@@ -115,7 +115,9 @@ func TestBackupAndRestore(t *testing.T) {
 	attention := h.waitAttention()
 	answered := h.answer(attention)
 	h.assertAnswerDelivered(submitted.Operation.ID, answered)
-	before := h.waitTask(submitted.Task.ID, lifecycle.TaskReadyForReview)
+	h.waitTask(submitted.Task.ID, lifecycle.TaskReadyForReview)
+	h.waitAttemptSettled(submitted.Attempt.ID)
+	before := h.task(submitted.Task.ID)
 	artifact := before.body.Revisions[0].Revision.Artifacts[0]
 	metadataBefore := h.artifactMetadata(artifact)
 	externalBefore := h.artifactEvidence(artifact)
@@ -183,12 +185,12 @@ func TestRollingUpgradeAcrossMigration(t *testing.T) {
 	h.compose("run", "--rm", "--no-deps", "migrate-next")
 	h.health("replica-a")
 	h.health("replica-b")
-	if version := h.sql("select max(version_id) from goose_db_version where is_applied"); version != "25" {
-		t.Fatalf("schema version = %q, want 25", version)
+	if version := h.sql("select max(version_id) from goose_db_version where is_applied"); version != "26" {
+		t.Fatalf("schema version = %q, want 26", version)
 	}
 	output, err := h.composeOutput("run", "--rm", "--no-deps", "old-schema-check")
 	if err == nil || !strings.Contains(output, "schema version is outside the range") {
-		t.Fatalf("old image at schema 25 = %v, output %q", err, output)
+		t.Fatalf("old image at schema 26 = %v, output %q", err, output)
 	}
 	// This question was raised while the database was still at schema 18, so it
 	// has no stored text and is answered by digest alone (ADR-0011, ADR-0026).
@@ -379,6 +381,17 @@ func (h *harness) outboxState(operation ids.OperationID) string {
 func (h *harness) waitOperationState(operation ids.OperationID, state lifecycle.OperationState) {
 	h.wait("operation "+string(state), func() bool {
 		return h.operationState(operation) == string(state)
+	})
+}
+
+// waitAttemptSettled waits until no queued work is left for the attempt and no
+// worker holds it. Reaching ready_for_review queues the environment stop, and
+// its dispatch still writes the attempt, which would move updated_at under a
+// snapshot taken before it finished.
+func (h *harness) waitAttemptSettled(attempt ids.AttemptID) {
+	h.wait("attempt settled", func() bool {
+		return h.sql(fmt.Sprintf(`select (select count(*) from outbox where attempt_id='%[1]s'::uuid and status<>'done' and exhausted_at is null)
+			+ (select count(*) from attempt where attempt_id='%[1]s'::uuid and lease_owner is not null)`, attempt)) == "0"
 	})
 }
 

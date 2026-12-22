@@ -448,3 +448,47 @@ func TestProvisionSetPolicyCommandWritesJSON(t *testing.T) {
 		t.Fatalf("repeated set-policy = %v", got)
 	}
 }
+
+func TestProvisionSetSealingRecordsEachChangeOnce(t *testing.T) {
+	ctx, pool, unconfigured := setup(t)
+	tenant, err := unconfigured.CreateTenant(ctx, ids.TenantID{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, mode := range []store.SealingMode{store.SealingBestEffort, store.SealingRequired} {
+		if err := unconfigured.SetSealing(ctx, tenant, mode); !errors.Is(err, provision.ErrSealingNotConfigured) {
+			t.Fatalf("SetSealing(%s) without a TSA = %v, want ErrSealingNotConfigured", mode, err)
+		}
+	}
+	if err := unconfigured.SetSealing(ctx, tenant, store.SealingOff); err != nil {
+		t.Fatalf("SetSealing(off) without a TSA: %v", err)
+	}
+	if got := changes(t, ctx, pool, tenant); !slices.Equal(got, []string{"create_tenant"}) {
+		t.Fatalf("refused or unchanged modes recorded changes: %v", got)
+	}
+	p, err := provision.New(pool, time.Now, provision.WithSealing())
+	if err != nil {
+		t.Fatal(err)
+	}
+	policy, err := store.GetPolicy(ctx, pool, tenant)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, mode := range []store.SealingMode{store.SealingRequired, store.SealingRequired, store.SealingOff} {
+		if err := p.SetSealing(ctx, tenant, mode); err != nil {
+			t.Fatalf("SetSealing(%s): %v", mode, err)
+		}
+	}
+	if mode, err := store.GetSealingMode(ctx, pool, tenant); err != nil || mode != store.SealingOff {
+		t.Fatalf("GetSealingMode() = %q, %v; want off", mode, err)
+	}
+	if got := changes(t, ctx, pool, tenant); !slices.Equal(got, []string{"create_tenant", "set_sealing", "set_sealing"}) {
+		t.Fatalf("changes = %v, want one per real change", got)
+	}
+	if after, err := store.GetPolicy(ctx, pool, tenant); err != nil || after.Generation != policy.Generation {
+		t.Fatalf("SetSealing moved the policy generation: %+v, %v", after, err)
+	}
+	if err := p.SetSealing(ctx, mustID[ids.Tenant](t), store.SealingRequired); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("SetSealing(unknown tenant) error = %v, want ErrNotFound", err)
+	}
+}

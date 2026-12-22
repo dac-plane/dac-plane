@@ -118,7 +118,11 @@ func (application *Application) Serve(ctx context.Context, cfg config.Config, op
 	}
 	var adapterHandler http.Handler = endpoint
 	if application.gatewayTokens != nil {
-		gateway, err := connectorgateway.New(application.pool, application.adapters, application.gatewayTokens, application.worker.Wake, logger.With("component", "connector_gateway"))
+		var gatewayOptions []connectorgateway.Option
+		if !application.sealAnchors.Empty() {
+			gatewayOptions = append(gatewayOptions, connectorgateway.WithSealAnchors(application.sealAnchors))
+		}
+		gateway, err := connectorgateway.New(application.pool, application.adapters, application.gatewayTokens, application.worker.Wake, logger.With("component", "connector_gateway"), gatewayOptions...)
 		if err != nil {
 			return err
 		}

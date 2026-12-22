@@ -57,6 +57,10 @@ and shows the expected GitHub account before granting access.
    GitHub and that the call appears in the audit trail.
 3. For comments, choose **Ask** on the grant. Check the proposed repository,
    issue, and exact comment text before approving or denying the call.
+   A denial is final for that input under that grant: the agent is not asked
+   again unless you grant access again. An approval that ends without your
+   decision, because the request or the approval expired, is asked for again
+   the next time the agent makes the call.
    GitHub attributes a successful comment to the employee through the App.
    Tenant policy can enforce stricter limits than the grant.
 
@@ -75,6 +79,33 @@ and posts issue comments. Select only the tools the task needs.
 During offboarding, remove the employee's repository access in GitHub. To
 withdraw the App's access to a private repository for everyone, remove that
 repository from the App installation.
+
+## Prove an approval came before the call { #sealed-approvals }
+
+Turn on sealing when a customer must be able to check that a person approved a
+connector call before it ran, without trusting dac-plane's own clock. Each
+approval, and each result of a call it authorized, is then time-stamped by an
+RFC 3161 time-stamping authority (TSA) you choose. The token proves that the
+approval existed no later than the TSA's time.
+
+1. Give every replica the TSAs and the roots their tokens chain to, in
+   `DAC_SEALING_TSA_URLS` and `DAC_SEALING_TRUST_ANCHORS_FILE`
+   ([configuration](../reference/configuration.md)). The TSAs are tried in
+   order; list a second one so an outage at the first does not hold calls.
+2. Turn sealing on for the tenant with
+   [`set-sealing`](../reference/cli.md#set-sealing):
+   `best_effort` to record seals without ever holding a call, or `required`
+   to hold each approved call until its approval is sealed. `set-sealing`
+   refuses either mode when the TSAs are not configured, and a replica
+   without them refuses to start while a tenant seals.
+
+A seal is requested after the approval is committed, so no request waits on
+the TSA. With `required`, a call approved while every TSA is down waits for
+its seal and is not counted as used; if the approval expires first, the call
+is refused, and the agent's next call asks for a new approval. An approval
+whose seal will never verify is handled the same way. Calls that run on a
+standing `always`
+permission involve no approval and are not sealed.
 
 ## Deployment controls { #runtime-network-boundary }
 

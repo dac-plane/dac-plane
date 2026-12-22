@@ -29,7 +29,11 @@ func runProvision(args []string, stdout, stderr io.Writer) int {
 		if err != nil {
 			return nil, nil, err
 		}
-		provisioner, err := provision.New(pool, time.Now)
+		var opts []provision.Option
+		if len(processConfig.SealingTSAURLs) > 0 {
+			opts = append(opts, provision.WithSealing())
+		}
+		provisioner, err := provision.New(pool, time.Now, opts...)
 		if err != nil {
 			pool.Close()
 			return nil, nil, err

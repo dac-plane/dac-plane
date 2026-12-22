@@ -173,3 +173,25 @@ dac-plane provision set-policy -tenant TENANT \
 Each change advances the policy's generation, which the output reports, and authority granted under an earlier
 generation is no longer honoured. Repeating the same policy changes nothing. A change made by someone else between
 this command reading the policy and updating it is a conflict; run the command again.
+
+### `set-sealing`
+
+```text
+dac-plane provision set-sealing -tenant TENANT -sealing off|best_effort|required
+```
+
+Sets whether the tenant seals its connector approvals with RFC 3161 timestamps (ADR-0035). With `off`, the default
+for a tenant that never set it, nothing is sealed. With `best_effort`, an approved call proceeds even when its
+approval has no token yet, and the record says that call has no proven lower bound. With `required`, an approved call
+waits until its approval's token verifies, and is refused if the approval has no seal or its seal will never verify.
+Sealing needs `DAC_SEALING_TSA_URLS` and `DAC_SEALING_TRUST_ANCHORS_FILE` on every replica. Without them,
+`set-sealing` accepts only `off`, and `dac-plane serve` refuses to start while any tenant's mode is not `off`, naming
+those tenants.
+
+```sh
+dac-plane provision set-sealing -tenant TENANT -sealing required
+```
+
+The setting is kept apart from the authority policy: changing it does not advance the policy's generation. Under
+`required`, an approval granted before sealing was turned on has no seal and is refused; ask for a new approval.
+Repeating the same mode changes nothing.

@@ -108,6 +108,7 @@ type Worker struct {
 	cfg          Config
 	stats        Stats
 	gateway      func(ids.TenantID, ids.AttemptID) *contracts.GatewayAccess
+	sealer       *Sealer
 	wake         chan struct{}
 }
 
@@ -146,6 +147,10 @@ func SystemActor() lifecycle.Actor {
 func (w *Worker) Run(ctx context.Context) error {
 	var wg sync.WaitGroup
 	wg.Add(4)
+	if w.sealer != nil {
+		wg.Add(1)
+		go w.loop(ctx, &wg, w.cfg.PollInterval, "seal", func(ctx context.Context) error { return w.Seal(ctx) })
+	}
 	go w.loop(ctx, &wg, w.cfg.PollInterval, "dispatch", func(ctx context.Context) error { return w.Tick(ctx) })
 	go w.loop(ctx, &wg, w.cfg.ReconcileInterval, "reconcile", func(ctx context.Context) error { return w.Reconcile(ctx) })
 	go w.loop(ctx, &wg, w.cfg.ReaperInterval, "reaper", func(ctx context.Context) error { return w.ReapClaims(ctx) })

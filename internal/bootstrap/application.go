@@ -4,7 +4,10 @@ package bootstrap
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
+	"os"
+	"strings"
 	"sync"
 	"sync/atomic"
 
@@ -14,6 +17,7 @@ import (
 	"github.com/dac-plane/dac-plane/internal/contracts"
 	"github.com/dac-plane/dac-plane/internal/ids"
 	store "github.com/dac-plane/dac-plane/internal/platform/postgres"
+	"github.com/dac-plane/dac-plane/internal/rfc3161"
 	"github.com/dac-plane/dac-plane/internal/worker"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -25,6 +29,7 @@ type Application struct {
 	adapters      *adapterwire.Registry
 	worker        *worker.Worker
 	gatewayTokens *connectorgateway.Tokens
+	sealAnchors   rfc3161.Anchors
 	owner         string
 	// running is true while Run drives the process loop; liveness reports it.
 	running   atomic.Bool
@@ -71,6 +76,30 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*Applicat
 			return gatewayTokens.Access(cfg.ConnectorGatewayURL, tenant, attempt)
 		}))
 	}
+	var sealAnchors rfc3161.Anchors
+	if len(cfg.SealingTSAURLs) == 0 {
+		// A tenant that seals would never have a seal settle here: refuse to
+		// serve rather than leave its approvals pending (ADR-0035).
+		if err := refuseUnconfiguredSealing(connectContext, pool); err != nil {
+			adapters.Close()
+			pool.Close()
+			return nil, err
+		}
+	} else {
+		sealAnchors, err = readSealAnchors(cfg)
+		if err != nil {
+			adapters.Close()
+			pool.Close()
+			return nil, err
+		}
+		sealer, err := worker.NewSealer(cfg.SealingTSAURLs, sealAnchors)
+		if err != nil {
+			adapters.Close()
+			pool.Close()
+			return nil, err
+		}
+		options = append(options, worker.WithSealer(sealer))
+	}
 	dispatchWorker, err := worker.New(pool, logger.With("component", "worker"), nil, worker.DefaultConfig(), "dac-plane-"+ownerID.String(), options...)
 	if err != nil {
 		adapters.Close()
@@ -78,7 +107,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*Applicat
 		return nil, err
 	}
 
-	return &Application{logger: logger, pool: pool, adapters: adapters, worker: dispatchWorker, gatewayTokens: gatewayTokens, owner: "dac-plane-" + ownerID.String()}, nil
+	return &Application{logger: logger, pool: pool, adapters: adapters, worker: dispatchWorker, gatewayTokens: gatewayTokens, sealAnchors: sealAnchors, owner: "dac-plane-" + ownerID.String()}, nil
 }
 
 // Adapters is the registry the adapter endpoint registers connections in.
@@ -120,4 +149,29 @@ func (application *Application) Close() {
 		}
 		application.pool.Close()
 	})
+}
+
+// readSealAnchors reads the roots seals must chain to (ADR-0035).
+func readSealAnchors(cfg config.Config) (rfc3161.Anchors, error) {
+	data, err := os.ReadFile(cfg.SealingTrustAnchorsFile)
+	if err != nil {
+		return rfc3161.Anchors{}, errors.New("cannot read DAC_SEALING_TRUST_ANCHORS_FILE")
+	}
+	anchors, err := rfc3161.ParseAnchors(data)
+	if err != nil {
+		return rfc3161.Anchors{}, fmt.Errorf("DAC_SEALING_TRUST_ANCHORS_FILE: %w", err)
+	}
+	return anchors, nil
+}
+
+func refuseUnconfiguredSealing(ctx context.Context, pool *pgxpool.Pool) error {
+	tenants, err := store.SealingTenants(ctx, pool)
+	if err != nil || len(tenants) == 0 {
+		return err
+	}
+	names := make([]string, len(tenants))
+	for i, tenant := range tenants {
+		names[i] = tenant.String()
+	}
+	return fmt.Errorf("tenants %s seal their connector approvals, but DAC_SEALING_TSA_URLS and DAC_SEALING_TRUST_ANCHORS_FILE are not configured", strings.Join(names, ", "))
 }

@@ -17,6 +17,7 @@ import (
 	"github.com/dac-plane/dac-plane/internal/ids"
 	"github.com/dac-plane/dac-plane/internal/lifecycle"
 	store "github.com/dac-plane/dac-plane/internal/platform/postgres"
+	"github.com/dac-plane/dac-plane/internal/rfc3161"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -32,14 +33,28 @@ type Gateway struct {
 	logger *slog.Logger
 	slots  *slotPool
 	rate   *tenantRate
+	calls  []application.CallOption
 }
 
-func New(pool *pgxpool.Pool, ports application.ConnectorPorts, tokens *Tokens, wake func(), logger *slog.Logger) (*Gateway, error) {
+// Option adjusts a gateway.
+type Option func(*Gateway)
+
+// WithSealAnchors makes the gateway verify an approval's RFC 3161 seal
+// against anchors before the call it authorizes runs (ADR-0035).
+func WithSealAnchors(anchors rfc3161.Anchors) Option {
+	return func(g *Gateway) { g.calls = append(g.calls, application.WithSealAnchors(anchors)) }
+}
+
+func New(pool *pgxpool.Pool, ports application.ConnectorPorts, tokens *Tokens, wake func(), logger *slog.Logger, opts ...Option) (*Gateway, error) {
 	if pool == nil || ports == nil || tokens == nil || logger == nil {
 		return nil, errors.New("gateway dependencies are required")
 	}
-	return &Gateway{pool: pool, ports: ports, tokens: tokens, wake: wake, logger: logger,
-		slots: newSlotPool(globalSlots, tenantSlots), rate: newTenantRate(requestsPerTenant, requestsPerReplica)}, nil
+	g := &Gateway{pool: pool, ports: ports, tokens: tokens, wake: wake, logger: logger,
+		slots: newSlotPool(globalSlots, tenantSlots), rate: newTenantRate(requestsPerTenant, requestsPerReplica)}
+	for _, opt := range opts {
+		opt(g)
+	}
+	return g, nil
 }
 
 type rpcRequest struct {
@@ -259,9 +274,9 @@ func (g *Gateway) call(ctx context.Context, tenant ids.TenantID, attempt ids.Att
 			var call store.ConnectorCall
 			var err error
 			if operation.IsZero() {
-				call, err = application.CallConnector(ctx, g.pool, tenant, attempt, connection, tool, input)
+				call, err = application.CallConnector(ctx, g.pool, tenant, attempt, connection, tool, input, g.calls...)
 			} else {
-				call, err = application.ResumeConnectorCall(ctx, g.pool, tenant, attempt, operation, input)
+				call, err = application.ResumeConnectorCall(ctx, g.pool, tenant, attempt, operation, input, g.calls...)
 			}
 			if err == nil || errors.Is(err, application.ErrConnectorApprovalPending) {
 				operation = call.Operation

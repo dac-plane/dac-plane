@@ -21,6 +21,10 @@ import (
 var (
 	ErrConnectorDenied          = errors.New("connector call denied")
 	ErrConnectorApprovalPending = errors.New("connector approval pending")
+	// ErrConnectorApprovalNotSealed is a pending approval whose tenant requires
+	// a seal before use and whose seal has no token yet (ADR-0035). The gateway
+	// waits on it as on any pending approval.
+	ErrConnectorApprovalNotSealed = fmt.Errorf("%w: the approval is not sealed yet", ErrConnectorApprovalPending)
 )
 
 // ConnectorPolicy applies the connection owner's ceiling together with any
@@ -144,13 +148,13 @@ func ConnectorTools(ctx context.Context, pool *pgxpool.Pool, ports ConnectorPort
 // their original operation and attention; completed calls can be invoked again.
 // All authorization predicates, the call ceiling and the dispatch intent commit
 // under policy, attempt, connection and grant locks in that order.
-func CallConnector(ctx context.Context, pool *pgxpool.Pool, tenant ids.TenantID, attempt ids.AttemptID, connection ids.ConnectionID, tool string, input json.RawMessage) (store.ConnectorCall, error) {
-	return callConnector(ctx, pool, tenant, attempt, connection, tool, input, ids.OperationID{})
+func CallConnector(ctx context.Context, pool *pgxpool.Pool, tenant ids.TenantID, attempt ids.AttemptID, connection ids.ConnectionID, tool string, input json.RawMessage, opts ...CallOption) (store.ConnectorCall, error) {
+	return callConnector(ctx, pool, tenant, attempt, connection, tool, input, ids.OperationID{}, opts...)
 }
 
 // ResumeConnectorCall keeps a waiting gateway request bound to its original
 // approval, including a denial, even when another covering grant appears.
-func ResumeConnectorCall(ctx context.Context, pool *pgxpool.Pool, tenant ids.TenantID, attempt ids.AttemptID, operation ids.OperationID, input json.RawMessage) (store.ConnectorCall, error) {
+func ResumeConnectorCall(ctx context.Context, pool *pgxpool.Pool, tenant ids.TenantID, attempt ids.AttemptID, operation ids.OperationID, input json.RawMessage, opts ...CallOption) (store.ConnectorCall, error) {
 	call, err := store.GetConnectorCall(ctx, pool, tenant, operation)
 	if err != nil {
 		return store.ConnectorCall{}, err
@@ -158,10 +162,14 @@ func ResumeConnectorCall(ctx context.Context, pool *pgxpool.Pool, tenant ids.Ten
 	if call.Attempt != attempt {
 		return store.ConnectorCall{}, store.ErrNotFound
 	}
-	return callConnector(ctx, pool, tenant, attempt, call.Connection, call.Tool, input, operation)
+	return callConnector(ctx, pool, tenant, attempt, call.Connection, call.Tool, input, operation, opts...)
 }
 
-func callConnector(ctx context.Context, pool *pgxpool.Pool, tenant ids.TenantID, attempt ids.AttemptID, connection ids.ConnectionID, tool string, input json.RawMessage, bound ids.OperationID) (store.ConnectorCall, error) {
+func callConnector(ctx context.Context, pool *pgxpool.Pool, tenant ids.TenantID, attempt ids.AttemptID, connection ids.ConnectionID, tool string, input json.RawMessage, bound ids.OperationID, opts ...CallOption) (store.ConnectorCall, error) {
+	var options callOptions
+	for _, opt := range opts {
+		opt(&options)
+	}
 	input, err := contracts.CanonicalJSON(input)
 	if err != nil {
 		return store.ConnectorCall{}, err
@@ -257,10 +265,20 @@ func callConnector(ctx context.Context, pool *pgxpool.Pool, tenant ids.TenantID,
 	}
 	found := err == nil
 	existing := found && (call.Result == nil || !bound.IsZero()) && (call.State == store.CallAwaitingApproval || call.State == store.CallAuthorized)
+	// A person who denied this input under a connection grant is not asked
+	// again under it. An approval that ended any other way (it expired, its
+	// grant expired, or its seal will never verify) is asked for again.
+	personDenied := false
+	if found && call.State == store.CallDenied {
+		personDenied, err = deniedByPerson(ctx, u, tenant, call)
+		if err != nil {
+			return store.ConnectorCall{}, err
+		}
+	}
 	var grant *lifecycle.ConnectionGrant
 	exhausted := false
 	for _, g := range grants {
-		if g.Connection != connection || !slices.Contains(g.Tools, tool) || (existing && g.ID != call.ConnectionGrant) || (found && call.State == store.CallDenied && g.ID == call.ConnectionGrant) {
+		if g.Connection != connection || !slices.Contains(g.Tools, tool) || (existing && g.ID != call.ConnectionGrant) || (personDenied && g.ID == call.ConnectionGrant) {
 			continue
 		}
 		locked, err := store.GetConnectionGrantForUpdate(ctx, u, tenant, g.ID)
@@ -301,6 +319,17 @@ func callConnector(ctx context.Context, pool *pgxpool.Pool, tenant ids.TenantID,
 		request.Operation = call.Operation
 	} else {
 		call = store.ConnectorCall{Tenant: tenant, Operation: operation, Attempt: attempt, Task: task.ID, Connection: connection, ConnectionGrant: grant.ID, Provider: c.Provider, Tool: tool, Input: input, InputDigest: request.InputDigest, CreatedAt: now, UpdatedAt: now}
+	}
+	// denyApproval refuses a call awaiting approval whose approval can no
+	// longer be used: expired, revoked, issued under an older policy, or with
+	// a seal that will never verify. The call is settled denied with the
+	// refused use, so a retry is refused at the denied check above instead of
+	// recording the use again, and the call needs a new approval.
+	denyApproval := func() (store.ConnectorCall, error) {
+		if err := store.DecideConnectorCall(ctx, u, tenant, call.Operation, nil, now); err != nil {
+			return call, err
+		}
+		return deny()
 	}
 	var authority *identity.AuthorityGrant
 	if policy.Effective(request.Action) == identity.PermissionAlways {
@@ -386,11 +415,25 @@ func callConnector(ctx context.Context, pool *pgxpool.Pool, tenant ids.TenantID,
 		}
 		return call, ErrConnectorApprovalPending
 	}
+	if !authority.Decision.IsZero() {
+		// A person's approval is used only as its tenant's sealing mode
+		// allows (ADR-0035); a grant the policy issued without asking
+		// anyone is not an approval and carries no seal.
+		if err := checkApprovalSeal(ctx, u, *authority, options.sealAnchors, now); errors.Is(err, ErrConnectorDenied) {
+			// Recorded like any other refused use, so the audit shows it.
+			return denyApproval()
+		} else if err != nil {
+			return call, err
+		}
+	}
 	use, retired, err := identity.Authorize(request, authority, policy, now)
 	if err != nil {
 		return call, err
 	}
 	if use.Outcome != identity.UseAllowed {
+		if existing && authority.Mode == identity.GrantAllowOnce {
+			return denyApproval()
+		}
 		return deny()
 	}
 	if retired != nil {
@@ -667,4 +710,29 @@ func ExpireConnectorApprovals(ctx context.Context, pool *pgxpool.Pool, tenant id
 		}
 	}
 	return nil
+}
+
+// deniedByPerson reports whether a denied call was refused by a person's
+// decision on its approval request, rather than by the request or its grant
+// expiring, a revocation, or a seal that will never verify.
+func deniedByPerson(ctx context.Context, u *store.UnitOfWork, tenant ids.TenantID, call store.ConnectorCall) (bool, error) {
+	native, err := store.GetAttentionNative(ctx, u, tenant, call.Provider, "connector:"+call.Operation.String())
+	if errors.Is(err, store.ErrNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	attention, err := store.GetAttention(ctx, u, tenant, native.Attention)
+	if err != nil {
+		return false, err
+	}
+	if attention.Decision.IsZero() {
+		return false, nil
+	}
+	decision, err := store.GetDecision(ctx, u, tenant, attention.Decision)
+	if err != nil {
+		return false, err
+	}
+	return decision.Kind == lifecycle.DecisionDeny, nil
 }

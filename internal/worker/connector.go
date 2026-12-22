@@ -6,6 +6,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/dac-plane/dac-plane/internal/application"
 	"github.com/dac-plane/dac-plane/internal/contracts"
 	"github.com/dac-plane/dac-plane/internal/ids"
 	"github.com/dac-plane/dac-plane/internal/lifecycle"
@@ -113,6 +114,9 @@ func (w *Worker) connectorRow(ctx context.Context, tenant ids.TenantID, row stor
 		if _, err := store.RecordConnectorResult(ctx, u, tenant, *result); err != nil {
 			return err
 		}
+		if err := application.SealConnectorResult(ctx, u, tenant, call.Operation, time.Now().UTC()); err != nil {
+			return err
+		}
 		tr, err := w.transition(op.Version, time.Now().UTC())
 		if err != nil {
 			return err
@@ -192,6 +196,9 @@ func (w *Worker) reconcileConnector(ctx context.Context, call store.ConnectorCal
 		return err
 	}
 	if _, err := store.RecordConnectorResult(ctx, u, call.Tenant, result); err != nil {
+		return err
+	}
+	if err := application.SealConnectorResult(ctx, u, call.Tenant, call.Operation, time.Now().UTC()); err != nil {
 		return err
 	}
 	return u.Commit(ctx)
