@@ -107,6 +107,33 @@ whose seal will never verify is handled the same way. Calls that run on a
 standing `always`
 permission involve no approval and are not sealed.
 
+## What each attempt has been exposed to { #attempt-exposure }
+
+dac-plane records, for each attempt, what reached it that it cannot vouch for
+([ADR-0036](https://github.com/dac-plane/dac-plane/blob/main/docs/adr/0036-decide-connector-calls-on-attempt-exposure.md)).
+The record is append-only and kept at two levels that are never merged:
+
+- **Observed**: each connector result, recorded by its digest in the
+  transaction that stores the result, before the agent receives it. The
+  result's content is never copied into the record.
+- **Unknown**: what dac-plane cannot see. Every new attempt records its brief
+  and the channels into it: sandbox reads, hosted model tools, local
+  execution, the runtime host's egress and the environment's network. None of
+  these channels can be closed yet, so each is recorded as unknown.
+
+An attempt restarted from another's recovery context by a migration carries
+that attempt's record with it. A reworked attempt starts from the brief alone,
+so it carries nothing from the attempt before it. Sub-agents share their
+attempt's record.
+
+Each connector decision records how far into the record it read. Nothing is
+decided on the record yet: grants and policy decide calls as before.
+
+Recording starts once the database is migrated to schema 26. An attempt that
+started earlier is first recorded with a `before_recording` entry, so what it
+received before then is never taken as absent. The task's events announce each
+entry by its kind and level only (see [events](surface-api.md#events)).
+
 ## Deployment controls { #runtime-network-boundary }
 
 Allow the connector to reach GitHub. Restrict the runtime host to dac-plane

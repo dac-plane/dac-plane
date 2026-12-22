@@ -200,6 +200,12 @@ func callConnector(ctx context.Context, pool *pgxpool.Pool, tenant ids.TenantID,
 	if err := checkActionAttempt(ctx, u, identity.ActionRequest{Tenant: tenant, Attempt: attempt, Provider: runtime.Provider}); err != nil {
 		return store.ConnectorCall{}, err
 	}
+	// Every decision below records the exposure sequence it read, under the
+	// attempt lock held since above (ADR-0036). Reading changes no decision.
+	exposure, err := readExposure(ctx, u, tenant, attempt, time.Now().UTC().Truncate(time.Microsecond))
+	if err != nil {
+		return store.ConnectorCall{}, err
+	}
 	task, err := store.GetTask(ctx, u, tenant, a.Task)
 	if err != nil {
 		return store.ConnectorCall{}, err
@@ -226,7 +232,7 @@ func callConnector(ctx context.Context, pool *pgxpool.Pool, tenant ids.TenantID,
 		if len(reason) > 0 {
 			use.Reason = reason[0]
 		}
-		if err = store.RecordConnectorUse(ctx, u, use, tr); err != nil {
+		if err = store.RecordConnectorUse(ctx, u, use, exposure, tr); err != nil {
 			return store.ConnectorCall{}, err
 		}
 		if err = u.Commit(ctx); err != nil {
@@ -386,7 +392,7 @@ func callConnector(ctx context.Context, pool *pgxpool.Pool, tenant ids.TenantID,
 			return store.ConnectorCall{}, ErrConnectorApprovalPending
 		}
 		call.State = store.CallAwaitingApproval
-		if err := store.InsertConnectorCall(ctx, u, call); err != nil {
+		if err := store.InsertConnectorCall(ctx, u, call, exposure); err != nil {
 			return call, err
 		}
 		id, err := ids.New[ids.Attention]()
@@ -455,7 +461,7 @@ func callConnector(ctx context.Context, pool *pgxpool.Pool, tenant ids.TenantID,
 	} else {
 		call.State = store.CallAuthorized
 		call.Execution = &execution
-		if err := store.InsertConnectorCall(ctx, u, call); err != nil {
+		if err := store.InsertConnectorCall(ctx, u, call, exposure); err != nil {
 			return call, err
 		}
 	}
@@ -482,7 +488,7 @@ func callConnector(ctx context.Context, pool *pgxpool.Pool, tenant ids.TenantID,
 		return call, err
 	}
 	tr.Outbox = &store.OutboxPayload{ID: op.ID.Untyped(), Attempt: attempt, Demand: contracts.DemandPerson, Body: body}
-	if err := store.RecordConnectorUse(ctx, u, use, tr); err != nil {
+	if err := store.RecordConnectorUse(ctx, u, use, exposure, tr); err != nil {
 		return call, err
 	}
 

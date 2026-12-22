@@ -1349,6 +1349,9 @@ func TestMigrationRestartCarriesTheDelegatedAgentsInstructions(t *testing.T) {
 	if restart.Gateway == nil || restart.Gateway.Token != "migration-gateway-"+item.TargetAttempt.String() {
 		t.Fatalf("migration lost target-attempt gateway: %+v", restart.Gateway)
 	}
+	// The target receives the source's recovery context, so it carries the
+	// source's exposure beside its own (ADR-0036, #240).
+	wantCarriedExposure(t, f, s.Attempt.ID, item.TargetAttempt)
 }
 
 // reapMigration runs passes worker passes over the migration, each expiring

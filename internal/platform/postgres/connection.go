@@ -431,8 +431,11 @@ const connectorCallColumns = `tenant_id::text, operation_id::text, attempt_id::t
 	connection_grant_id::text, provider_id::text, tool, input, input_digest, state, execution, output, output_digest, is_error,
 	completed_at, created_at, updated_at`
 
-// InsertConnectorCall records the gateway's decision on a new call.
-func InsertConnectorCall(ctx context.Context, u *UnitOfWork, c ConnectorCall) error {
+// InsertConnectorCall records the gateway's decision on a new call and, when
+// exposure is not zero, the exposure sequence number that decision read
+// (ADR-0036). Zero leaves the column out, so a schema without it is served
+// unchanged (ADR-0011).
+func InsertConnectorCall(ctx context.Context, u *UnitOfWork, c ConnectorCall, exposure uint64) error {
 	if err := requireConnectorSchema(ctx, u); err != nil {
 		return err
 	}
@@ -449,12 +452,17 @@ func InsertConnectorCall(ctx context.Context, u *UnitOfWork, c ConnectorCall) er
 	if err != nil {
 		return err
 	}
+	columns, values := "", ""
+	args := []any{c.Tenant.String(), c.Operation.String(), c.Attempt.String(), c.Task.String(), c.Connection.String(),
+		c.ConnectionGrant.String(), c.Provider.String(), c.Tool, string(c.Input), string(c.InputDigest), string(c.State), execution, c.CreatedAt}
+	if exposure != 0 {
+		columns, values = ", exposure_seq", ", $14"
+		args = append(args, int64(exposure))
+	}
 	_, err = u.Exec(ctx, `
 		insert into connector_call (tenant_id, operation_id, attempt_id, task_id, connection_id, connection_grant_id,
-		                            provider_id, tool, input, input_digest, state, execution, created_at, updated_at)
-		values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $13)`,
-		c.Tenant.String(), c.Operation.String(), c.Attempt.String(), c.Task.String(), c.Connection.String(),
-		c.ConnectionGrant.String(), c.Provider.String(), c.Tool, string(c.Input), string(c.InputDigest), string(c.State), execution, c.CreatedAt)
+		                            provider_id, tool, input, input_digest, state, execution, created_at, updated_at`+columns+`)
+		values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $13`+values+`)`, args...)
 	return err
 }
 
@@ -648,9 +656,10 @@ func GetConnectionGrantForUpdate(ctx context.Context, u *UnitOfWork, tenant ids.
 }
 
 // RecordConnectorUse records only safe authority evidence; raw call bytes stay
-// in connector_call and are never copied to audit or event payloads.
-func RecordConnectorUse(ctx context.Context, u *UnitOfWork, use identity.AuthorityUse, tr Transition) error {
-	if _, _, err := InsertUse(ctx, u, use); err != nil {
+// in connector_call and are never copied to audit or event payloads. A
+// non-zero exposure is the exposure sequence number the decision read.
+func RecordConnectorUse(ctx context.Context, u *UnitOfWork, use identity.AuthorityUse, exposure uint64, tr Transition) error {
+	if _, _, err := insertUse(ctx, u, use, exposure); err != nil {
 		return err
 	}
 	change := lifecycle.Change{Tenant: use.Tenant, Record: lifecycle.RecordAuthorityUse, RecordID: use.Operation.Untyped(), Event: "authorize", From: "requested", To: string(use.Outcome), Version: 1}

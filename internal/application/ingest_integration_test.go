@@ -129,7 +129,7 @@ func TestEventRuntimeStartBindsSessionAndExecutes(t *testing.T) {
 	}
 	f.ingest(t, f.event(rt, s, 1, simulator.HeartbeatFrame(f.at)))
 	// provision at enqueue, then start and runtime_started; nothing from the replay.
-	if n := f.count(t, "audit_event", "record_id = $2 and outcome = 'applied'", s.Attempt.ID.String()); n != 3 {
+	if n := f.count(t, "audit_event", "record_kind = 'attempt' and record_id = $2 and outcome = 'applied'", s.Attempt.ID.String()); n != 3 {
 		t.Fatalf("attempt transitions = %d, want 3", n)
 	}
 }

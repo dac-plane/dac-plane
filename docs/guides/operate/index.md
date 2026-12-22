@@ -98,7 +98,9 @@ pilot up -d --wait --force-recreate --no-deps artifact-adapter e2b-adapter codex
 ``` After it, a binary
 rollback is safe only while the schema is inside the older release's range; check with `migrate status` first.
 `migrate down-to` refuses a downgrade that would discard recorded evidence. That refusal is a stop condition, not a
-prompt to delete data.
+prompt to delete data. From schema 26, every attempt records its
+[exposure](../use/connectors.md#attempt-exposure), so once a task has been submitted after that migration the schema
+does not go back below 26.
 
 Version-to-version safety is proven in CI by `just test-operations-upgrade`, which upgrades a deployment of the last
 published release, v0.2.0, to the current tree on every pull request. The upgrade from v0.1.0 to v0.2.0 was proven the
