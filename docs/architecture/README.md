@@ -202,6 +202,7 @@ today: see the [note on decision records](../adr/README.md).
 - [ADR-0036: decide connector calls on what the attempt has been exposed to](../adr/0036-decide-connector-calls-on-attempt-exposure.md)
 - [ADR-0037: decline Codex approvals a responder cannot read](../adr/0037-decline-codex-approvals-a-responder-cannot-read.md)
 - [ADR-0038: approve runtime actions only with a readable proposal](../adr/0038-approve-runtime-actions-only-with-a-readable-proposal.md)
+- [ADR-0039: authorize connector result disclosure separately](../adr/0039-authorize-connector-result-disclosure-separately.md)
 - [Exploration ADR-0007: SQL/outbox provisionally](../../architecture-explore/docs/adr/0007-product-durability-sql-outbox.md)
 - [Exploration ADR-0010: one lifecycle owner per resource](../../architecture-explore/docs/adr/0010-one-lifecycle-owner-per-resource.md)
 - [Exploration ADR-0013: no adopted control-plane foundation](../../architecture-explore/docs/adr/0013-control-plane-candidate-qualification.md)

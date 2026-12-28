@@ -71,10 +71,15 @@ and posts issue comments. Select only the tools the task needs.
 
 | Situation | What to do |
 |---|---|
-| An agent or task no longer needs access | Revoke its grant. Further calls that relied on it are blocked, including during a running task. A write GitHub already accepted can remain visible. |
+| An agent or task no longer needs access | Revoke its grant. Further calls and undelivered results under that grant are blocked, including during a running task. A write GitHub already accepted can remain visible. |
 | An account should be disconnected | Have the connection owner remove it. This revokes its grants and GitHub credentials. Confirm that it reaches **Removed**. |
 | A repository or issue is missing | Check that the App is installed on the repository, the connected account can access it, and the grant includes the tool. |
 | The connection stays pending | Check that the employee returned to the product after consent and that the callback URL in GitHub exactly matches the connector's configured URL. |
+
+A withheld result does not mean the external operation failed or was rolled
+back. dac-plane retains the outcome for reconciliation. Check the external
+application as an authorized operator rather than asking the agent to repeat
+the operation. Revocation cannot recall information already delivered.
 
 During offboarding, remove the employee's repository access in GitHub. To
 withdraw the App's access to a private repository for everyone, remove that
