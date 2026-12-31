@@ -120,7 +120,8 @@ The record is append-only and kept at two levels that are never merged:
 
 - **Observed**: each connector result, recorded by its digest in the
   transaction that stores the result, before the agent receives it. The
-  result's content is never copied into the record.
+  result's content is never copied into the record. A result withheld from
+  the agent, for example after its grant is revoked, is recorded too.
 - **Unknown**: what dac-plane cannot see. Every new attempt records its brief
   and the channels into it: sandbox reads, hosted model tools, local
   execution, the runtime host's egress and the environment's network. None of

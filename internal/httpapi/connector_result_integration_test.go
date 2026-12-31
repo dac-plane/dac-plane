@@ -204,6 +204,9 @@ func TestConnectorGatewayResultDisclosure(t *testing.T) {
 			if err != nil || recorded.Result == nil || recorded.Result.IsError {
 				t.Fatalf("missing successful internal outcome: %+v %v", recorded.Result, err)
 			}
+			// The attempt's exposure counts the result even when it is withheld.
+			rows := s.exposure(t, sub.Attempt.ID)
+			wantObserved(t, rows[len(rows)-1], 7, recorded, recorded.Result)
 			if response.Code != http.StatusOK || len(rpc.Result.Content) != 1 {
 				t.Fatalf("unexpected response status %d", response.Code)
 			}
