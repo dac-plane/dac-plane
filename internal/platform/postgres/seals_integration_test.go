@@ -154,7 +154,7 @@ func TestListPendingSealsPutsApprovalsBeforeResults(t *testing.T) {
 		if err := store.InsertConnectionGrant(ctx, uow, grant); err != nil {
 			t.Fatal(err)
 		}
-		if err := store.InsertConnectorCall(ctx, uow, call); err != nil {
+		if err := store.InsertConnectorCall(ctx, uow, call, 0); err != nil {
 			t.Fatal(err)
 		}
 	})

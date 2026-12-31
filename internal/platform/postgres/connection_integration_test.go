@@ -226,7 +226,7 @@ func TestConnectorCallsKeepTheirExactBytes(t *testing.T) {
 		State: store.CallAwaitingApproval, CreatedAt: at,
 	}
 	inTx(t, ctx, pool, func(uow *store.UnitOfWork) {
-		if err := store.InsertConnectorCall(ctx, uow, call); err != nil {
+		if err := store.InsertConnectorCall(ctx, uow, call, 0); err != nil {
 			t.Fatalf("InsertConnectorCall() error = %v", err)
 		}
 	})

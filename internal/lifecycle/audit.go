@@ -32,6 +32,9 @@ const (
 	RecordAgent           RecordKind = "agent"
 	RecordConnection      RecordKind = "connection"
 	RecordConnectionGrant RecordKind = "connection_grant"
+	// RecordAttemptExposure is an attempt's append-only exposure (ADR-0036).
+	// Its events carry only each entry's level, kind and count.
+	RecordAttemptExposure RecordKind = "attempt_exposure"
 )
 
 // RecordKinds lists every valid RecordKind.
@@ -39,7 +42,7 @@ func RecordKinds() []RecordKind {
 	return []RecordKind{
 		RecordTask, RecordAttempt, RecordAttention, RecordOperation, RecordHarness, RecordMigration, RecordClaim,
 		RecordBudget, RecordReservation, RecordSpend, RecordArtifact, RecordAuthorityUse, RecordAuthorityGrant,
-		RecordAgent, RecordConnection, RecordConnectionGrant,
+		RecordAgent, RecordConnection, RecordConnectionGrant, RecordAttemptExposure,
 	}
 }
 

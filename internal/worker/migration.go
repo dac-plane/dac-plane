@@ -8,6 +8,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/dac-plane/dac-plane/internal/application"
 	"github.com/dac-plane/dac-plane/internal/contracts"
 	"github.com/dac-plane/dac-plane/internal/ids"
 	"github.com/dac-plane/dac-plane/internal/lifecycle"
@@ -610,6 +611,14 @@ func (w *Worker) allocateMigrationTargetTx(ctx context.Context, u *store.UnitOfW
 	}
 	target.EnvironmentProvider, target.EnvironmentOperation = environmentProvider, envOpID
 	if _, _, err := store.InsertAttempt(ctx, u, target); err != nil {
+		return err
+	}
+	// The target restarts from the source's recovery context, so it carries
+	// the source's exposure beside its own (ADR-0036). The source is locked.
+	if err := application.RecordAttemptStart(ctx, u, tenant, target.ID, now.UTC()); err != nil {
+		return err
+	}
+	if err := application.CarryExposure(ctx, u, tenant, source.ID, target.ID, now.UTC()); err != nil {
 		return err
 	}
 	step := progress.Step{UOW: u, Tenant: tenant, Actor: SystemActor(), At: now.UTC()}

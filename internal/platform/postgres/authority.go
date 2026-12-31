@@ -401,6 +401,13 @@ func GetGrantForUpdate(ctx context.Context, u *UnitOfWork, tenant ids.TenantID, 
 // InsertUse persists one authorization decision. Uses are immutable evidence;
 // a primary-key conflict compares the stored row for replay.
 func InsertUse(ctx context.Context, u *UnitOfWork, use identity.AuthorityUse) (identity.AuthorityUse, bool, error) {
+	return insertUse(ctx, u, use, 0)
+}
+
+// insertUse records a use and, when exposure is not zero, the exposure
+// sequence number the decision read (ADR-0036). Zero leaves the column out,
+// so a schema without it is served unchanged (ADR-0011).
+func insertUse(ctx context.Context, u *UnitOfWork, use identity.AuthorityUse, exposure uint64) (identity.AuthorityUse, bool, error) {
 	if err := use.Validate(); err != nil {
 		return identity.AuthorityUse{}, false, err
 	}
@@ -408,14 +415,18 @@ func InsertUse(ctx context.Context, u *UnitOfWork, use identity.AuthorityUse) (i
 	if err != nil {
 		return use, false, err
 	}
-	inserted, err := insertReturning(ctx, u, `
-		insert into authority_use (tenant_id, operation_id, attempt_id, provider_id, action, input_digest, grant_id, source, granted_by, outcome, reason, policy_generation, decided_at, scope, decision_id)
-		values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14::jsonb, $15)`,
-		use.Tenant.String(), use.Operation.String(), use.Attempt.String(), use.Provider.String(),
+	columns, values := "", ""
+	args := []any{use.Tenant.String(), use.Operation.String(), use.Attempt.String(), use.Provider.String(),
 		string(use.Action), string(use.InputDigest), uuidOrNil(use.Grant), textOrNil(string(use.Source)),
 		uuidOrNil(use.GrantedBy), string(use.Outcome), textOrNil(string(use.Reason)),
-		int64(use.PolicyGeneration), use.DecidedAt, string(scope), uuidOrNil(use.Decision),
-	)
+		int64(use.PolicyGeneration), use.DecidedAt, string(scope), uuidOrNil(use.Decision)}
+	if exposure != 0 {
+		columns, values = ", exposure_seq", ", $16"
+		args = append(args, int64(exposure))
+	}
+	inserted, err := insertReturning(ctx, u, `
+		insert into authority_use (tenant_id, operation_id, attempt_id, provider_id, action, input_digest, grant_id, source, granted_by, outcome, reason, policy_generation, decided_at, scope, decision_id`+columns+`)
+		values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14::jsonb, $15`+values+`)`, args...)
 	if err != nil {
 		return identity.AuthorityUse{}, false, err
 	}
