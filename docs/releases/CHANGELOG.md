@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.8.1](https://github.com/dac-plane/dac-plane/compare/v0.8.0...v0.8.1) (2026-12-28)
+
+
+### Bug Fixes
+
+* **release:** register the v0.8.1 patch ([0580d12](https://github.com/dac-plane/dac-plane/commit/0580d1237825eddaf430229c6f8658f7326bf0d2))
+
 ## [0.8.0](https://github.com/dac-plane/dac-plane/compare/v0.7.0...v0.8.0) (2026-12-22)
 
 

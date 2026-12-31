@@ -148,6 +148,15 @@ func TestConnectorGatewayGovernance(t *testing.T) {
 	if err != nil || result.Result == nil {
 		t.Fatalf("result: %+v %v", result, err)
 	}
+	// Consuming a one-time approval, or letting that approval expire after
+	// dispatch, does not withhold its result under a still-valid connection grant.
+	if _, err := s.pool.Exec(s.ctx, `update authority_grant set expires_at=issued_at + interval '1 microsecond' where tenant_id=$1 and grant_id=$2`, s.tenant.String(), approved.Execution.Grant.String()); err != nil {
+		t.Fatal(err)
+	}
+	disclosed, err := application.ConnectorResultForAttempt(s.ctx, s.pool, s.tenant, submission.Attempt.ID, approved.Operation)
+	if err != nil || disclosed.Result == nil || string(disclosed.Result.Output) != string(result.Result.Output) {
+		t.Fatalf("approved result disclosure: %v", err)
+	}
 	if connector.Ledger().Deliveries(approved.Operation) != 1 {
 		t.Fatal("wrong number of sends")
 	}

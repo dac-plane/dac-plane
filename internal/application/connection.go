@@ -472,8 +472,9 @@ type RevokeConnectionGrantCommand struct {
 }
 
 // RevokeConnectionGrant runs the command. The next call the grant covered is
-// refused; a call already authorized under it completes or is cancelled with
-// its attempt.
+// refused; an already dispatched call may complete or be cancelled. Its
+// outcome remains available to internal reconciliation, not to the revoked
+// runtime.
 func RevokeConnectionGrant(ctx context.Context, pool *pgxpool.Pool, cmd RevokeConnectionGrantCommand) (lifecycle.ConnectionGrant, error) {
 	cmd.At = cmd.At.UTC().Truncate(time.Microsecond)
 	if err := cmd.Command.validate(false); err != nil {

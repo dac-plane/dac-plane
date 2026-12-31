@@ -21,6 +21,7 @@ import (
 var (
 	ErrConnectorDenied          = errors.New("connector call denied")
 	ErrConnectorApprovalPending = errors.New("connector approval pending")
+	ErrConnectorResultWithheld  = errors.New("connector result withheld")
 	// ErrConnectorApprovalNotSealed is a pending approval whose tenant requires
 	// a seal before use and whose seal has no token yet (ADR-0035). The gateway
 	// waits on it as on any pending approval.
@@ -506,7 +507,7 @@ func minTime(a, b time.Time) time.Time {
 	return b
 }
 
-// ConnectorCallResult returns an authorized call's current outcome. An unknown
+// ConnectorCallResult returns an authorized call's current internal outcome. An unknown
 // external effect stays uncertain; the gateway never retries it as a new effect.
 func ConnectorCallResult(ctx context.Context, pool *pgxpool.Pool, tenant ids.TenantID, operation ids.OperationID) (store.ConnectorCall, error) {
 	c, err := store.GetConnectorCall(ctx, pool, tenant, operation)
@@ -525,6 +526,69 @@ func ConnectorCallResult(ctx context.Context, pool *pgxpool.Pool, tenant ids.Ten
 	}
 	if op.State == lifecycle.OperationFailed || op.State == lifecycle.OperationRejected {
 		return c, ErrConnectorDenied
+	}
+	return c, nil
+}
+
+// ConnectorResultForAttempt is the runtime-facing outcome read. Reconciliation
+// and internal evidence reads are independent of this disclosure decision.
+// Authorizing a new call (including consuming its call limit or approval) is
+// not required to deliver the result of the original operation.
+func ConnectorResultForAttempt(ctx context.Context, pool *pgxpool.Pool, tenant ids.TenantID, attempt ids.AttemptID, operation ids.OperationID) (store.ConnectorCall, error) {
+	c, err := ConnectorCallResult(ctx, pool, tenant, operation)
+	if err != nil {
+		return store.ConnectorCall{}, err
+	}
+	if c.Attempt != attempt || c.Execution == nil || c.State != store.CallAuthorized {
+		return store.ConnectorCall{}, ErrConnectorResultWithheld
+	}
+	if c.Result == nil {
+		return c, nil
+	}
+
+	// Use the same authorization lock order as dispatch. A revocation that
+	// has committed before this decision must prevent disclosure. Never
+	// substitute a newer grant or reauthorize the external effect.
+	u, err := store.Begin(ctx, pool)
+	if err != nil {
+		return store.ConnectorCall{}, err
+	}
+	defer func() { _ = u.Rollback(ctx) }()
+	policy, err := store.GetPolicyForUpdate(ctx, u, tenant)
+	if err != nil {
+		return store.ConnectorCall{}, err
+	}
+	if _, err := store.GetAttemptForUpdate(ctx, u, tenant, attempt); err != nil {
+		return store.ConnectorCall{}, err
+	}
+	runtime, err := store.GetOperationByAttempt(ctx, u, tenant, attempt)
+	if err != nil {
+		return store.ConnectorCall{}, err
+	}
+	if err := checkActionAttempt(ctx, u, identity.ActionRequest{Tenant: tenant, Attempt: attempt, Provider: runtime.Provider}); err != nil {
+		return store.ConnectorCall{}, ErrConnectorResultWithheld
+	}
+	connection, err := store.GetConnectionForShare(ctx, u, tenant, c.Connection)
+	if err != nil {
+		return store.ConnectorCall{}, err
+	}
+	grant, err := store.GetConnectionGrantForUpdate(ctx, u, tenant, c.ConnectionGrant)
+	if err != nil {
+		return store.ConnectorCall{}, err
+	}
+	authority, err := store.GetGrantForUpdate(ctx, u, tenant, c.Execution.Grant)
+	if err != nil {
+		return store.ConnectorCall{}, err
+	}
+	action, scope := c.Execution.Request.Action, c.Execution.Request.Scope
+	if connection.State != lifecycle.ConnectionActive || grant.State != lifecycle.ConnectionGrantActive ||
+		!time.Now().Before(grant.ExpiresAt) || !authority.RevokedAt.IsZero() ||
+		ConnectorPolicy(policy, action, grant.Permission).Effective(action) == identity.PermissionNever ||
+		connectorScopeDenied(policy, action, scope) {
+		return store.ConnectorCall{}, ErrConnectorResultWithheld
+	}
+	if err := u.Commit(ctx); err != nil {
+		return store.ConnectorCall{}, err
 	}
 	return c, nil
 }

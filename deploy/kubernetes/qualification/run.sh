@@ -18,6 +18,12 @@ cleanup() {
             kubectl -n dac-plane-environments get events --sort-by=.lastTimestamp || true
             kubectl -n dac-plane-environments logs -l dac-plane.dev/environment=kubernetes \
                 --all-containers --prefix --tail=30 || true
+            # Service endpoints, the runtime pod's events and the components
+            # that program Service routing and NetworkPolicy.
+            kubectl -n dac-plane-environments describe endpointslices || true
+            kubectl -n dac-plane get events --sort-by=.lastTimestamp || true
+            kubectl -n kube-system logs -l app=kindnet --prefix --tail=30 || true
+            kubectl -n kube-system logs -l k8s-app=kube-proxy --prefix --tail=30 || true
         fi
         "$kind_bin" delete cluster --name "$cluster" || true
     fi

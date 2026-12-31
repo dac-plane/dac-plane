@@ -291,7 +291,11 @@ func (g *Gateway) call(ctx context.Context, tenant ids.TenantID, attempt ids.Att
 			}
 		}
 		if authorized {
-			call, err := application.ConnectorCallResult(ctx, g.pool, tenant, operation)
+			call, err := application.ConnectorResultForAttempt(ctx, g.pool, tenant, attempt, operation)
+			if errors.Is(err, application.ErrConnectorResultWithheld) {
+				g.logger.InfoContext(ctx, "connector result disclosure denied", "tenant", tenant.String(), "attempt", attempt.String(), "operation", operation.String())
+				return toolError("Connector result access is no longer authorized; do not repeat the operation; contact the task owner")
+			}
 			if err != nil {
 				return toolError("Connector outcome unavailable or uncertain; the call was not repeated")
 			}

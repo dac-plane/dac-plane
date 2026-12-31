@@ -20,8 +20,8 @@ redoc_version := "2.5.4"
 # The last published release, which the operations suite upgrades from. Both values
 # come from that release's release-manifest.json; docs/releases/README.md says when
 # they advance.
-previous_release := "v0.8.0"
-previous_release_image := "ghcr.io/dac-plane/dac-plane@sha256:c714179a9eafff94e27d861292e31bafc55a9cf337fac8adfb23ac206600ad38"
+previous_release := "v0.8.1"
+previous_release_image := "ghcr.io/dac-plane/dac-plane@sha256:68bddaf6913e8466386795b8ba95e4e7759f41515addeb2bc5b40859b78525b5"
 # The documentation build tools: Zensical and its dependencies, pinned with hashes
 # in docs/requirements.txt, installed into a virtualenv named by that file's hash.
 zensical_dir := tools_dir / "zensical-" + sha256_file("docs/requirements.txt")
