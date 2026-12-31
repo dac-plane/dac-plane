@@ -10,6 +10,7 @@ codex_adapter_dir := "adapters/codex"
 e2b_adapter_dir := "adapters/e2b"
 s3_adapter_dir := "adapters/s3"
 github_adapter_dir := "adapters/github"
+websearch_adapter_dir := "adapters/websearch"
 tools_dir := ".work/tools"
 govulncheck_version := "v1.9.0"
 actionlint_version := "v1.7.12"
@@ -42,7 +43,7 @@ default:
 
 # Fast local gate: no PostgreSQL-backed, image, stack, or operations runs.
 [group('ci')]
-ci-fast: fmt-check mod-check notices-check deps-check test-release-scripts vet vet-integration test test-race test-codex-adapter test-e2b-adapter test-s3-adapter test-github-adapter test-conformance vuln lint-workflows docs-check
+ci-fast: fmt-check mod-check notices-check deps-check test-release-scripts vet vet-integration test test-race test-codex-adapter test-e2b-adapter test-s3-adapter test-github-adapter test-websearch-adapter test-conformance vuln lint-workflows docs-check
 
 # Full local equivalent of the parallel GitHub PR checks. This is intentionally
 # slower and is best used for final local verification or CI diagnosis.
@@ -56,6 +57,7 @@ fmt:
     cd {{ codex_adapter_dir }} && gofmt -w .
     cd {{ e2b_adapter_dir }} && gofmt -w .
     cd {{ s3_adapter_dir }} && gofmt -w .
+    cd {{ websearch_adapter_dir }} && gofmt -w .
 
 # Fail if any Go file or this justfile is not formatted, listing the files
 [group('check')]
@@ -64,6 +66,7 @@ fmt-check:
     unformatted="$(cd {{ codex_adapter_dir }} && gofmt -l .)"; if [ -n "$unformatted" ]; then echo "$unformatted"; exit 1; fi
     unformatted="$(cd {{ e2b_adapter_dir }} && gofmt -l .)"; if [ -n "$unformatted" ]; then echo "$unformatted"; exit 1; fi
     unformatted="$(cd {{ s3_adapter_dir }} && gofmt -l .)"; if [ -n "$unformatted" ]; then echo "$unformatted"; exit 1; fi
+    unformatted="$(cd {{ websearch_adapter_dir }} && gofmt -l .)"; if [ -n "$unformatted" ]; then echo "$unformatted"; exit 1; fi
     {{ just_executable() }} --unstable --fmt --check
 
 # Verify module checksums and that go.mod and go.sum are tidy
@@ -76,6 +79,7 @@ mod-check:
     cd {{ e2b_adapter_dir }} && go mod verify && go mod tidy -diff
     cd {{ s3_adapter_dir }} && go mod verify && go mod tidy -diff
     cd {{ github_adapter_dir }} && go mod verify && go mod tidy -diff
+    cd {{ websearch_adapter_dir }} && go mod verify && go mod tidy -diff
 
 # Regenerate the third-party notices shipped in every published image
 [group('dev')]
@@ -96,6 +100,7 @@ vet:
     cd {{ e2b_adapter_dir }} && go vet ./...
     cd {{ s3_adapter_dir }} && go vet ./...
     cd {{ github_adapter_dir }} && go vet ./...
+    cd {{ websearch_adapter_dir }} && go vet ./...
     cd {{ s3_adapter_dir }} && go vet -tags=s3qualification ./...
 
 # Unit files build without tags; integration files only build behind the
@@ -111,6 +116,7 @@ deps-check:
     cd {{ codex_adapter_dir }} && go list -deps ./cmd/dac-codex-adapter | while IFS= read -r dep; do case "$dep" in github.com/dac-plane/dac-plane/internal|github.com/dac-plane/dac-plane/internal/*) echo "Codex adapter imports dac-plane internal package: $dep"; exit 1;; esac; done
     cd {{ e2b_adapter_dir }} && go list -deps ./cmd/dac-e2b-adapter | while IFS= read -r dep; do case "$dep" in github.com/dac-plane/dac-plane/internal|github.com/dac-plane/dac-plane/internal/*) echo "E2B adapter imports dac-plane internal package: $dep"; exit 1;; esac; done
     cd {{ s3_adapter_dir }} && go list -deps ./cmd/dac-s3-adapter | while IFS= read -r dep; do case "$dep" in github.com/dac-plane/dac-plane/internal|github.com/dac-plane/dac-plane/internal/*|*/adapterkit/conformance|*/adapterkit/conformance/*) echo "S3 adapter imports a forbidden package: $dep"; exit 1;; esac; done
+    cd {{ websearch_adapter_dir }} && go list -deps ./cmd/dac-websearch-adapter | while IFS= read -r dep; do case "$dep" in github.com/dac-plane/dac-plane/internal|github.com/dac-plane/dac-plane/internal/*|*/adapterkit/conformance|*/adapterkit/conformance/*) echo "Web search adapter imports a forbidden package: $dep"; exit 1;; esac; done
 
 # Run unit tests, including the JSON Schema contract conformance suites
 [group('test')]
@@ -182,6 +188,12 @@ test-github-adapter:
     cd {{ github_adapter_dir }} && go test ./...
     cd {{ github_adapter_dir }} && go test -race ./...
     cd {{ github_adapter_dir }} && go test -tags=githubqualification -run '^$' ./...
+
+# Web search tests use a fake search provider; no query leaves the machine.
+[group('test')]
+test-websearch-adapter:
+    cd {{ websearch_adapter_dir }} && go test ./...
+    cd {{ websearch_adapter_dir }} && go test -race ./...
 
 [doc('Qualify A2A task lists and history with the official Python client (needs Docker and uv)')]
 [group('test')]
@@ -943,6 +955,7 @@ vuln: (_tool "govulncheck" "golang.org/x/vuln/cmd/govulncheck" govulncheck_versi
     cd {{ e2b_adapter_dir }} && ../../{{ tools_dir }}/govulncheck-{{ govulncheck_version }}/govulncheck ./...
     cd {{ s3_adapter_dir }} && ../../{{ tools_dir }}/govulncheck-{{ govulncheck_version }}/govulncheck ./...
     cd {{ github_adapter_dir }} && ../../{{ tools_dir }}/govulncheck-{{ govulncheck_version }}/govulncheck ./...
+    cd {{ websearch_adapter_dir }} && ../../{{ tools_dir }}/govulncheck-{{ govulncheck_version }}/govulncheck ./...
 
 # Zensical renders the pages and warnings fail the build.
 # Build the documentation site from docs/guides/ into .work/site

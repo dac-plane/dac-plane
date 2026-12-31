@@ -27,7 +27,7 @@ if [[ ! -f "docs/releases/${tag%%-*}.md" ]] && "$(dirname "$0")/notes-required.s
 fi
 
 # Every module in the tree must require the same kit version.
-required=$(for module in . adapters/codex adapters/e2b adapters/s3 adapters/github; do
+required=$(for module in . adapters/codex adapters/e2b adapters/s3 adapters/github adapters/websearch; do
 	(cd "$module" && go mod edit -json | jq -r --arg kit "$kit_module" '.Require[] | select(.Path == $kit) | .Version')
 done | sort -u)
 if [[ "$required" == *$'\n'* || "$required" == *-* || -z "$required" ]]; then

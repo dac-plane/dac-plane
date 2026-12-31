@@ -126,6 +126,9 @@ jobs:
       - name: Run deterministic GitHub connector tests
         run: just test-github-adapter
 
+      - name: Run deterministic web search connector tests
+        run: just test-websearch-adapter
+
       - name: Run adapter protocol conformance
         run: just test-conformance
 

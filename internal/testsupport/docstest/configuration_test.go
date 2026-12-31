@@ -34,6 +34,7 @@ var binaries = map[string]binary{
 	"dac-e2b-adapter":        {sources: []string{"adapters/e2b"}, adapter: true},
 	"dac-github-adapter":     {sources: []string{"adapters/github"}, adapter: true},
 	"dac-s3-adapter":         {sources: []string{"adapters/s3"}, adapter: true},
+	"dac-websearch-adapter":  {sources: []string{"adapters/websearch"}, adapter: true},
 	"dac-kubernetes-adapter": {sources: []string{"cmd/dac-kubernetes-adapter"}, adapter: true},
 }
 

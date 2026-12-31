@@ -67,6 +67,31 @@ and shows the expected GitHub account before granting access.
 The connector reads issue details, lists the first 30 accessible repositories,
 and posts issue comments. Select only the tools the task needs.
 
+## Let agents search the web { #web-search }
+
+The web search connector gives agents one read-only tool, `web_search`. It
+returns titles, links and short snippets from a search service your company
+chooses. It does not open the pages it finds. Agents have no web search until
+you set it up and grant it.
+
+1. Your platform team runs a [SearXNG](https://docs.searxng.org/) instance with
+   its `json` format enabled, and deploys the connector with that instance's
+   address. There is no default search service. See the
+   [web search settings](../reference/configuration.md#dac-websearch-adapter).
+   Then register the connector for the company's tenant, as for GitHub.
+2. A user starts a web search connection in your product. There is no account to
+   sign in to: the link opens a page of the connector where they allow it. The
+   link works once.
+3. The user grants `web_search` to a task or an agent, with an expiry and a
+   maximum number of calls.
+
+Each query leaves your company, so choose **Ask** on the grant when a person
+should read it first. Results are text from strangers. dac-plane records each one
+in [what the attempt has been exposed to](#attempt-exposure).
+
+Removing the connection ends that user's searches. The connector's access to the
+search service belongs to your platform team and does not change.
+
 ## Revoke or troubleshoot access
 
 | Situation | What to do |
@@ -142,7 +167,8 @@ entry by its kind and level only (see [events](surface-api.md#events)).
 
 ## Deployment controls { #runtime-network-boundary }
 
-Allow the connector to reach GitHub. Restrict the runtime host to dac-plane
+Allow the GitHub connector to reach GitHub, and the web search connector to
+reach only your search service. Restrict the runtime host to dac-plane
 and what its adapter needs: your model provider, the token issuer, the
 artifact store and the environment's exec-servers. Keep agent commands in an
 environment with no internet access. Configure this in your deployment
