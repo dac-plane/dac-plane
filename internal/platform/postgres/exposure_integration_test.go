@@ -6,6 +6,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -13,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/dac-plane/dac-plane/internal/identity"
@@ -189,8 +191,18 @@ func TestAttemptExposureColumnsRefuseWhatAKindForbids(t *testing.T) {
 		"sequence number zero":       {0, "unknown", "brief", nil, nil, nil, nil, nil, nil, nil},
 	} {
 		t.Run(name, func(t *testing.T) {
-			if _, err := pool.Exec(ctx, insert, append([]any{f.tenant.String(), f.attempt.ID.String()}, args...)...); err == nil {
-				t.Fatalf("attempt_exposure accepted %s", name)
+			// Each refusal must come from its own constraint, not another one.
+			want := "23514" // check_violation
+			switch name {
+			case "a result recorded twice", "a sequence number reused":
+				want = "23505" // unique_violation
+			case "recovery from a missed row":
+				want = "23503" // foreign_key_violation
+			}
+			_, err := pool.Exec(ctx, insert, append([]any{f.tenant.String(), f.attempt.ID.String()}, args...)...)
+			var pgErr *pgconn.PgError
+			if !errors.As(err, &pgErr) || pgErr.Code != want {
+				t.Fatalf("attempt_exposure insert of %s = %v, want SQLSTATE %s", name, err, want)
 			}
 		})
 	}
