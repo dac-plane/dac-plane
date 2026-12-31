@@ -49,7 +49,7 @@ The [A2A surface](../use/a2a-surface.md) reads these command-line flags.
 
 ## Every adapter
 
-`dac-codex-adapter`, `dac-e2b-adapter`, `dac-s3-adapter`, `dac-github-adapter` and `dac-kubernetes-adapter` all read these. An adapter authenticates with either
+`dac-codex-adapter`, `dac-e2b-adapter`, `dac-s3-adapter`, `dac-github-adapter`, `dac-websearch-adapter` and `dac-kubernetes-adapter` all read these. An adapter authenticates with either
 `DAC_ADAPTER_TOKEN_FILE` or the four client-credentials variables.
 
 | Variable | Required | Default | Meaning |
@@ -197,6 +197,23 @@ It also reads the variables in [Every adapter](#every-adapter).
 | `DAC_GITHUB_TLS_KEY_FILE` | off loopback | | Private key for that certificate. |
 | `DAC_GITHUB_VAULT_FILE` | yes | | Durable private encrypted bbolt file. One process owns it. |
 | `DAC_GITHUB_VAULT_KEY_FILE` | yes | | Exactly 32 raw random bytes, held separately from the vault. |
+
+## dac-websearch-adapter
+
+The [web search connector](../use/connectors.md#web-search) sends queries to the search provider configured here.
+It also reads the variables in [Every adapter](#every-adapter).
+
+| Variable | Required | Default | Meaning |
+|---|---|---|---|
+| `DAC_TENANT_ID` | yes | | Tenant whose connector registration this process serves. |
+| `DAC_WEBSEARCH_PROVIDER` | yes | | The kind of search provider: `searxng`. There is no default. |
+| `DAC_WEBSEARCH_URL` | yes | | The provider's root URL: HTTPS, or HTTP on loopback. A SearXNG instance must have its `json` format enabled. |
+| `DAC_WEBSEARCH_CONFIRM_URL` | yes | | Public HTTPS URL, with a path, of the page where owners allow web search. |
+| `DAC_WEBSEARCH_RETURN_URL` | no | | Fixed surface URL to return to after the owner confirms. |
+| `DAC_WEBSEARCH_CONFIRM_ADDR` | no | `127.0.0.1:9081` | Listener for that page; put it behind a TLS reverse proxy on loopback. |
+| `DAC_WEBSEARCH_TLS_CERT_FILE` | off loopback | | Certificate for a listener exposed directly. |
+| `DAC_WEBSEARCH_TLS_KEY_FILE` | off loopback | | Private key for that certificate. |
+| `DAC_WEBSEARCH_STATE_FILE` | yes | | Durable private file of connections and recorded results. One process owns it. |
 
 ## Connector gateway
 

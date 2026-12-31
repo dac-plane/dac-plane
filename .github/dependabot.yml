@@ -1,7 +1,7 @@
 version: 2
 updates:
   - package-ecosystem: gomod
-    directories: ["/", "/adapterkit", "/adapters/codex", "/adapters/e2b", "/adapters/s3", "/adapters/github"]
+    directories: ["/", "/adapterkit", "/adapters/codex", "/adapters/e2b", "/adapters/s3", "/adapters/github", "/adapters/websearch"]
     schedule:
       interval: weekly
     groups:

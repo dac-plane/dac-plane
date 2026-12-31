@@ -48,7 +48,7 @@ Before opening a pull request, run the focused checks for your change and `git d
 | Runtime | [Codex](../adapters/codex/README.md) |
 | Environment | [E2B](../adapters/e2b/README.md) · [Kubernetes](guides/deploy/kubernetes-environments.md) |
 | Artifact store | [S3-compatible storage](../adapters/s3/README.md) |
-| Connector | [GitHub](../adapters/github/README.md) |
+| Connector | [GitHub](../adapters/github/README.md) · [Web search](../adapters/websearch/README.md) |
 
 When adding an adapter, document its build, configuration, and component tests
 next to the implementation. Put procedures that exercise a deployment or a

@@ -14,7 +14,8 @@
         "adapters/codex/go.mod",
         "adapters/e2b/go.mod",
         "adapters/s3/go.mod",
-        "adapters/github/go.mod"
+        "adapters/github/go.mod",
+        "adapters/websearch/go.mod"
       ]
     }
   }

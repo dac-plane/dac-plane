@@ -35,7 +35,7 @@ chmod +x "$work/bin/gh"
 # A repository with every module requiring one kit version, the notes, the manifest.
 write_modules() {
 	local kit=$1
-	for module in . adapters/codex adapters/e2b adapters/s3 adapters/github; do
+	for module in . adapters/codex adapters/e2b adapters/s3 adapters/github adapters/websearch; do
 		mkdir -p "$fixture/$module"
 		printf 'module example.com/%s\n\ngo 1.26\n\nrequire %s %s\n' "$(printf '%s' "$module" | tr -c 'a-z0-9\n' '_')" "$kit_module" "$kit" >"$fixture/$module/go.mod"
 	done
