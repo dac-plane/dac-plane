@@ -68,10 +68,14 @@ func New(cfg Config) (*Adapter, error) {
 	return &Adapter{cfg: cfg, active: map[string]context.CancelFunc{}}, nil
 }
 
-// safeURL accepts an absolute HTTPS URL, or HTTP on a loopback host.
+// safeURL accepts an absolute HTTPS URL, or HTTP on a loopback host. Paths and
+// parameters are appended to it, so even an empty query or fragment is refused.
 func safeURL(raw string) bool {
+	if strings.ContainsAny(raw, "?#") {
+		return false
+	}
 	u, err := url.Parse(raw)
-	if err != nil || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+	if err != nil || u.Host == "" || u.User != nil {
 		return false
 	}
 	host := u.Hostname()

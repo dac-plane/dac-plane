@@ -63,9 +63,10 @@ func (s *searxng) Search(ctx context.Context, query string) ([]Result, error) {
 	if err := json.NewDecoder(io.LimitReader(resp.Body, maxResponse)).Decode(&body); err != nil {
 		return nil, errors.New("the search provider returned an invalid response")
 	}
-	// No results because no engine answered is a failure, not an empty web.
+	// The response does not say whether any engine answered, so an empty result
+	// with failed engines is not reported as an empty web.
 	if len(body.Results) == 0 && len(body.Unresponsive) > 0 {
-		return nil, errors.New("no search engine behind the provider answered")
+		return nil, errors.New("the search found no results, and some search engines did not answer")
 	}
 	results := make([]Result, 0, len(body.Results))
 	for _, r := range body.Results {

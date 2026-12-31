@@ -168,7 +168,8 @@ entry by its kind and level only (see [events](surface-api.md#events)).
 ## Deployment controls { #runtime-network-boundary }
 
 Allow the GitHub connector to reach GitHub, and the web search connector to
-reach only your search service. Restrict the runtime host to dac-plane
+reach your search service. Each also needs dac-plane and, if it uses client
+credentials, the token issuer. Restrict the runtime host to dac-plane
 and what its adapter needs: your model provider, the token issuer, the
 artifact store and the environment's exec-servers. Keep agent commands in an
 environment with no internet access. Configure this in your deployment

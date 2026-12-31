@@ -65,7 +65,15 @@ func run(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	defer server.Close()
+	// An owner whose confirmation is being answered still gets the proof: the
+	// link that produced it is already used up. The store closes after this.
+	defer func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if server.Shutdown(ctx) != nil {
+			_ = server.Close()
+		}
+	}()
 
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()

@@ -474,7 +474,7 @@ func TestSearXNG(t *testing.T) {
 	}{
 		"results":          {200, `{"query":"go","results":[{"title":"Go","url":"https://go.dev/","content":"The Go language","engine":"x","score":1}],"unresponsive_engines":[["y","timeout"]]}`, 1, ""},
 		"no results":       {200, `{"results":[],"unresponsive_engines":[]}`, 0, ""},
-		"no engine":        {200, `{"results":[],"unresponsive_engines":[["x","timeout"]]}`, 0, "no search engine"},
+		"no engine":        {200, `{"results":[],"unresponsive_engines":[["x","timeout"]]}`, 0, "some search engines did not answer"},
 		"json not enabled": {403, secret, 0, "status 403"},
 		"bang redirect":    {302, "", 0, "status 302"},
 		"not JSON":         {200, "<html>" + secret, 0, "invalid response"},
@@ -518,7 +518,7 @@ func TestSearXNG(t *testing.T) {
 }
 
 func TestConfigurationNeedsSafeURLs(t *testing.T) {
-	for _, raw := range []string{"", "http://search.example", "https://user:pass@search.example", "ftp://search.example", "https://search.example?x=1"} {
+	for _, raw := range []string{"", "http://search.example", "https://user:pass@search.example", "ftp://search.example", "https://search.example?x=1", "https://search.example?", "https://search.example#"} {
 		if _, err := NewSearXNG(raw, nil); err == nil {
 			t.Errorf("search URL %q accepted", raw)
 		}
@@ -526,6 +526,8 @@ func TestConfigurationNeedsSafeURLs(t *testing.T) {
 	f := setup(t)
 	for name, change := range map[string]func(*Config){
 		"plain confirm URL": func(c *Config) { c.ConfirmURL = "http://connector.example/confirm" },
+		"empty query":       func(c *Config) { c.ConfirmURL = confirmURL + "?" },
+		"empty fragment":    func(c *Config) { c.ReturnURL = "https://surface.example/#" },
 		"plain return URL":  func(c *Config) { c.ReturnURL = "http://surface.example" },
 		"no searcher":       func(c *Config) { c.Searcher = nil },
 		"bad tenant":        func(c *Config) { c.TenantID = "acme" },
