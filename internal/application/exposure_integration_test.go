@@ -43,20 +43,23 @@ func listExposure(t *testing.T, f *fixture, attempt ids.AttemptID) []store.Expos
 
 // wantCarriedExposure checks that target holds, after its own start rows, one
 // recovery_context row per row of source, at that row's level and naming it.
-func wantCarriedExposure(t *testing.T, f *fixture, source, target ids.AttemptID) {
+// Rows the target's own start added follow them, and are returned.
+func wantCarriedExposure(t *testing.T, f *fixture, source, target ids.AttemptID) []store.Exposure {
 	t.Helper()
 	sourceRows, targetRows := listExposure(t, f, source), listExposure(t, f, target)
 	wantStartExposure(t, targetRows)
 	carried := targetRows[6:]
-	if len(sourceRows) == 0 || len(carried) != len(sourceRows) {
+	if len(sourceRows) == 0 || len(carried) < len(sourceRows) {
 		t.Fatalf("target carries %d rows of the source's %d: %+v", len(carried), len(sourceRows), targetRows)
 	}
+	carried, added := carried[:len(sourceRows)], carried[len(sourceRows):]
 	for i, r := range carried {
 		s := sourceRows[i]
 		if r.Kind != store.ExposureRecoveryContext || r.Level != s.Level || r.SourceAttempt != source || r.SourceSeq != s.Seq || r.Seq != uint64(7+i) {
 			t.Fatalf("carried row %d = %+v, want recovery context of %+v", i, r, s)
 		}
 	}
+	return added
 }
 
 // TestSubmittedAttemptRecordsItsUnknownExposure covers #240: a new attempt

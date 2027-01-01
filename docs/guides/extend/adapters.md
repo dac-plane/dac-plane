@@ -69,6 +69,17 @@ any other version. dac-plane fetches the URL itself, only from origins the opera
 the URL's host; it never stores or forwards it. A store that does not offer the capability is never sent the request,
 and its artifacts' content answers `503` to surfaces.
 
+Two capabilities are statements about what can reach the agent around dac-plane. They change no request. With the
+operator's configuration, they let dac-plane record an [exposure channel](../use/connectors.md#closed-channels) as
+closed ([ADR-0041](https://github.com/dac-plane/dac-plane/blob/main/docs/adr/0041-close-exposure-channels-when-work-is-sent.md)):
+
+- `wire.CapabilitySourcesMediated`, from a runtime adapter: the model is offered no tool its provider runs, such as web
+  search, and commands run only in the attempt's environment.
+- `wire.CapabilityNetworkNone`, from an environment adapter: environments have no network access over any protocol,
+  IPv6 included.
+
+Offer one only if it holds for every attempt the connection serves, resumed ones included, and a test shows it.
+
 A runtime adapter that can ask a person something in words offers `wire.CapabilityAttentionQuestion`. Use
 `adapterkit.CapabilitySelected` with the handler's context to check that the connection selected it. If the capability
 is absent, decline the native request so the runtime can continue. Codex replies with empty answers in that case.

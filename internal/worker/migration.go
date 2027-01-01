@@ -736,11 +736,15 @@ func (w *Worker) driveMigrationTarget(ctx context.Context, tenant ids.TenantID, 
 		if item.EnvironmentEpoch == 0 {
 			item.EnvironmentEpoch = item.ClaimEpoch
 		}
-		if err := w.markMigrationStageDispatched(ctx, tenant, claim, item, item.EnvironmentOperation); err != nil {
+		required, err := w.markMigrationStageDispatched(ctx, tenant, claim, item, item.EnvironmentOperation, contracts.RoleEnvironment, port)
+		if err != nil {
 			if errors.Is(err, errMigrationBudgetExhausted) {
 				return w.failMigrationForBudget(ctx, tenant, claim, item, item.EnvironmentOperation)
 			}
 			return err
+		}
+		if port = requiring(port, required); port == nil {
+			return nil
 		}
 		receipt, sent, err := w.sendMigrationStage(ctx, tenant, claim, item, port, item.EnvironmentOperation, item.TargetAttempt, contracts.RoleEnvironment, contracts.MethodProvision,
 			contracts.MigrationRequest{Migration: item.Migration, Operation: item.EnvironmentOperation, SourceAttempt: item.SourceAttempt, TargetAttempt: item.TargetAttempt, Stage: contracts.MigrationTargetEnvironmentReady, ClaimEpoch: item.EnvironmentEpoch, Recovery: contracts.MigrationRestartFromArtifacts, ContextRefs: item.ContextRefs}, contracts.MigrationTargetEnvironmentReady, contracts.MigrationRestartFromArtifacts)
@@ -795,11 +799,15 @@ func (w *Worker) driveMigrationTarget(ctx context.Context, tenant ids.TenantID, 
 		}
 		return err
 	}
-	if err := w.markMigrationStageDispatched(ctx, tenant, claim, item, item.RestartOperation); err != nil {
+	required, err := w.markMigrationStageDispatched(ctx, tenant, claim, item, item.RestartOperation, contracts.RoleRuntime, port)
+	if err != nil {
 		if errors.Is(err, errMigrationBudgetExhausted) {
 			return w.failMigrationForBudget(ctx, tenant, claim, item, item.RestartOperation)
 		}
 		return err
+	}
+	if port = requiring(port, required); port == nil {
+		return nil
 	}
 	receipt, sent, err := w.sendMigrationStage(ctx, tenant, claim, item, port, item.RestartOperation, item.TargetAttempt, contracts.RoleRuntime, contracts.MethodStartTurn,
 		restart, contracts.MigrationTargetStarted, contracts.MigrationRestartFromArtifacts)
@@ -898,27 +906,30 @@ func executionBrief(ctx context.Context, q store.Querier, tenant ids.TenantID, a
 	return store.GetTaskExecutionBrief(ctx, q, task)
 }
 
-func (w *Worker) markMigrationStageDispatched(ctx context.Context, tenant ids.TenantID, claim ids.ClaimID, item lifecycle.MigrationItem, operation ids.OperationID) error {
+// markMigrationStageDispatched commits a stage's send marker. For a stage that
+// starts the target it also closes the target's channels, and returns the
+// capability the serving connection must then have negotiated (ADR-0041).
+func (w *Worker) markMigrationStageDispatched(ctx context.Context, tenant ids.TenantID, claim ids.ClaimID, item lifecycle.MigrationItem, operation ids.OperationID, role contracts.Role, port contracts.Port) (contracts.Capability, error) {
 	snapshot, err := w.beginMigrationClaimSnapshot(ctx, tenant, claim, item.SourceAttempt)
 	if err != nil {
-		return err
+		return "", err
 	}
 	u, current, now := snapshot.uow, snapshot.item, snapshot.at
 	defer func() { _ = u.Rollback(ctx) }()
 	if current.SourceAttempt.IsZero() || current.ClaimEpoch != item.ClaimEpoch || (current.State != lifecycle.MigrationItemStarting && current.State != lifecycle.MigrationItemCleaningUp && current.State != lifecycle.MigrationItemAborting) {
-		return store.ErrStaleVersion
+		return "", store.ErrStaleVersion
 	}
 	op, err := store.GetOperation(ctx, u, tenant, operation)
 	if err != nil {
-		return err
+		return "", err
 	}
 	if op.State == lifecycle.OperationRecorded && (operation == current.EnvironmentOperation || operation == current.RestartOperation) {
 		available, err := migrationReservationAvailable(ctx, u, tenant, current.TargetAttempt)
 		if err != nil {
-			return err
+			return "", err
 		}
 		if !available {
-			return errMigrationBudgetExhausted
+			return "", errMigrationBudgetExhausted
 		}
 	}
 	stageEpoch := &current.QuiesceEpoch
@@ -940,18 +951,28 @@ func (w *Worker) markMigrationStageDispatched(ctx context.Context, tenant ids.Te
 	if op.State == lifecycle.OperationRecorded {
 		tr, err := stepTransition(op.Version, now.UTC())
 		if err != nil {
-			return err
+			return "", err
 		}
 		if _, _, err := store.ApplyOperation(ctx, u, tenant, operation, lifecycle.OperationDispatch, lifecycle.OperationDispatched, tr); err != nil {
-			return err
+			return "", err
 		}
 	} else if op.State != lifecycle.OperationDispatched && op.State != lifecycle.OperationUncertain {
-		return store.ErrStaleVersion
+		return "", store.ErrStaleVersion
 	}
 	if err := store.SetMigrationItem(ctx, u, current, current.ClaimEpoch); err != nil {
-		return err
+		return "", err
 	}
-	return u.Commit(ctx)
+	var required contracts.Capability
+	if operation == current.EnvironmentOperation || operation == current.RestartOperation {
+		if _, err := store.GetAttemptForUpdate(ctx, u, tenant, current.TargetAttempt); err != nil {
+			return "", err
+		}
+		first := op.State == lifecycle.OperationRecorded
+		if required, err = application.CloseChannels(ctx, u, tenant, current.TargetAttempt, role, port, w.closed, first, now.UTC()); err != nil {
+			return "", err
+		}
+	}
+	return required, u.Commit(ctx)
 }
 
 func (w *Worker) failMigrationForBudget(ctx context.Context, tenant ids.TenantID, claim ids.ClaimID, item lifecycle.MigrationItem, operation ids.OperationID) error {
@@ -1120,7 +1141,7 @@ func (w *Worker) driveMigrationAbortCleanup(ctx context.Context, tenant ids.Tena
 			if item.TargetCleanupEpoch == 0 {
 				item.TargetCleanupEpoch = item.ClaimEpoch
 			}
-			if err := w.markMigrationStageDispatched(ctx, tenant, claim, item, item.TargetCleanupOperation); err != nil {
+			if _, err := w.markMigrationStageDispatched(ctx, tenant, claim, item, item.TargetCleanupOperation, contracts.RoleEnvironment, nil); err != nil {
 				return err
 			}
 			receipt, sent, err := w.sendMigrationStage(ctx, tenant, claim, item, port, item.TargetCleanupOperation, item.TargetAttempt, contracts.RoleEnvironment, contracts.MethodStop,
@@ -1160,7 +1181,7 @@ func (w *Worker) driveMigrationAbortCleanup(ctx context.Context, tenant ids.Tena
 		if item.CleanupEpoch == 0 {
 			item.CleanupEpoch = item.ClaimEpoch
 		}
-		if err := w.markMigrationStageDispatched(ctx, tenant, claim, item, item.CleanupOperation); err != nil {
+		if _, err := w.markMigrationStageDispatched(ctx, tenant, claim, item, item.CleanupOperation, contracts.RoleEnvironment, nil); err != nil {
 			return err
 		}
 		receipt, sent, err := w.sendMigrationStage(ctx, tenant, claim, item, port, item.CleanupOperation, item.SourceAttempt, contracts.RoleEnvironment, contracts.MethodStop,
@@ -1336,7 +1357,7 @@ func (w *Worker) driveMigrationCleanup(ctx context.Context, tenant ids.TenantID,
 	if item.CleanupEpoch == 0 {
 		item.CleanupEpoch = item.ClaimEpoch
 	}
-	if err := w.markMigrationStageDispatched(ctx, tenant, claim, item, item.CleanupOperation); err != nil {
+	if _, err := w.markMigrationStageDispatched(ctx, tenant, claim, item, item.CleanupOperation, contracts.RoleEnvironment, nil); err != nil {
 		return err
 	}
 	receipt, sent, err := w.sendMigrationStage(ctx, tenant, claim, item, port, item.CleanupOperation, item.SourceAttempt, contracts.RoleEnvironment, contracts.MethodStop,

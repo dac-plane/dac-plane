@@ -33,6 +33,16 @@ func ExposureRulesAvailable(ctx context.Context, q Querier) (bool, error) {
 	return version >= exposureRulesSchemaVersion, err
 }
 
+// closedChannelsSchemaVersion is the first schema that records a channel as
+// closed. Before it every channel stays unknown.
+const closedChannelsSchemaVersion = 28
+
+// ClosedChannelsAvailable reports whether the database records closed channels.
+func ClosedChannelsAvailable(ctx context.Context, q Querier) (bool, error) {
+	version, err := SchemaVersion(ctx, q)
+	return version >= closedChannelsSchemaVersion, err
+}
+
 // ExposureLevel separates what dac-plane holds evidence of from what it
 // cannot see (ADR-0036). The two levels are never merged.
 type ExposureLevel string
@@ -43,6 +53,10 @@ const (
 	ExposureObserved ExposureLevel = "observed"
 	// ExposureUnknown is a channel into the attempt dac-plane cannot see.
 	ExposureUnknown ExposureLevel = "unknown"
+	// ExposureClosed is a channel the operator's configuration and the
+	// serving adapter both state is closed (ADR-0041). It takes the channel's
+	// earlier entry off the unknown list; a later entry puts it back.
+	ExposureClosed ExposureLevel = "closed"
 )
 
 // ExposureKind is what an exposure entry records.
@@ -77,10 +91,17 @@ func (c ExposureChannelName) valid() bool {
 	return false
 }
 
+// closable reports whether an adapter capability covers the channel.
+func (c ExposureChannelName) closable() bool {
+	return c == ChannelHostedModelTools || c == ChannelLocalExecution || c == ChannelEnvironmentNetwork
+}
+
 // Exposure is one source that reached an attempt. A connector result holds
 // its connection, tool, operation and the digest of the result, never the
 // result itself. Recovery context names the row of the earlier attempt it
-// carries. Seq numbers an attempt's rows from 1 in commit order.
+// carries. Evidence backs an operator's statement that a channel is closed: a
+// closed channel has it, and the runtime host's egress may have it while it
+// stays unknown. Seq numbers an attempt's rows from 1 in commit order.
 type Exposure struct {
 	Tenant        ids.TenantID
 	Attempt       ids.AttemptID
@@ -88,6 +109,7 @@ type Exposure struct {
 	Level         ExposureLevel
 	Kind          ExposureKind
 	Channel       ExposureChannelName
+	Evidence      identity.ChannelEvidence
 	Connection    ids.ConnectionID
 	Tool          string
 	Operation     ids.OperationID
@@ -104,8 +126,11 @@ func (e Exposure) Validate() error {
 	if e.Tenant.IsZero() || e.Attempt.IsZero() || e.Seq == 0 || e.RecordedAt.IsZero() {
 		return invalid("requires tenant, attempt, sequence and time")
 	}
-	if e.Level != ExposureObserved && e.Level != ExposureUnknown {
+	if e.Level != ExposureObserved && e.Level != ExposureUnknown && (e.Level != ExposureClosed || e.Kind != ExposureChannel) {
 		return invalid("level is invalid")
+	}
+	if e.Evidence != "" && e.Kind != ExposureChannel {
+		return invalid("evidence belongs to a channel")
 	}
 	connector := !e.Connection.IsZero() || e.Tool != "" || !e.Operation.IsZero() || e.ResultDigest != ""
 	source := !e.SourceAttempt.IsZero() || e.SourceSeq != 0
@@ -129,8 +154,17 @@ func (e Exposure) Validate() error {
 			return invalid("recovery context requires an earlier attempt's row only")
 		}
 	case ExposureChannel:
-		if e.Level != ExposureUnknown || !e.Channel.valid() || connector || source {
-			return invalid("channel requires unknown level and a channel only")
+		if e.Level == ExposureObserved || !e.Channel.valid() || connector || source {
+			return invalid("channel requires an unknown or closed level and a channel only")
+		}
+		if e.Level == ExposureClosed && (!e.Channel.closable() || e.Evidence == "") {
+			return invalid("closed channel requires a channel a capability covers, and evidence")
+		}
+		if e.Level == ExposureUnknown && e.Evidence != "" && e.Channel != ChannelHostEgress {
+			return invalid("unknown channel carries no evidence")
+		}
+		if e.Evidence != "" && e.Evidence != identity.EvidenceDeclared && e.Evidence != identity.EvidenceProbed {
+			return invalid("evidence is invalid")
 		}
 	default:
 		return invalid("kind is invalid")
@@ -158,13 +192,18 @@ func AppendExposure(ctx context.Context, u *UnitOfWork, tenant ids.TenantID, att
 		if e.SourceSeq != 0 {
 			sourceSeq = int64(e.SourceSeq)
 		}
+		columns, values := "", ""
+		args := []any{tenant.String(), attempt.String(), int64(seq), string(e.Level), string(e.Kind), textOrNil(string(e.Channel)),
+			uuidOrNil(e.Connection), textOrNil(e.Tool), uuidOrNil(e.Operation), textOrNil(string(e.ResultDigest)),
+			uuidOrNil(e.SourceAttempt), sourceSeq, at}
+		if e.Evidence != "" {
+			// An earlier schema has no evidence, and nothing records it there.
+			columns, values, args = ", evidence", ", $14", append(args, string(e.Evidence))
+		}
 		if _, err := u.Exec(ctx, `
 			insert into attempt_exposure (tenant_id, attempt_id, seq, level, kind, channel, connection_id, tool, operation_id,
-			                              result_digest, source_attempt_id, source_seq, recorded_at)
-			values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
-			tenant.String(), attempt.String(), int64(seq), string(e.Level), string(e.Kind), textOrNil(string(e.Channel)),
-			uuidOrNil(e.Connection), textOrNil(e.Tool), uuidOrNil(e.Operation), textOrNil(string(e.ResultDigest)),
-			uuidOrNil(e.SourceAttempt), sourceSeq, at); err != nil {
+			                              result_digest, source_attempt_id, source_seq, recorded_at`+columns+`)
+			values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13`+values+`)`, args...); err != nil {
 			return 0, err
 		}
 		audit, err := ids.New[ids.Audit]()
@@ -194,7 +233,7 @@ func ListExposure(ctx context.Context, q Querier, tenant ids.TenantID, attempt i
 	rows, err := q.Query(ctx, `
 		select seq, level, kind, coalesce(channel, ''), coalesce(connection_id::text, ''), coalesce(tool, ''),
 		       coalesce(operation_id::text, ''), coalesce(result_digest, ''), coalesce(source_attempt_id::text, ''),
-		       coalesce(source_seq, 0), recorded_at
+		       coalesce(source_seq, 0), recorded_at, coalesce(to_jsonb(attempt_exposure)->>'evidence', '')
 		from attempt_exposure where tenant_id = $1 and attempt_id = $2 order by seq`,
 		tenant.String(), attempt.String())
 	if err != nil {
@@ -206,7 +245,7 @@ func ListExposure(ctx context.Context, q Querier, tenant ids.TenantID, attempt i
 		e := Exposure{Tenant: tenant, Attempt: attempt}
 		var seq, sourceSeq int64
 		var level, kind, channel, connection, operation, digest, source string
-		if err := rows.Scan(&seq, &level, &kind, &channel, &connection, &e.Tool, &operation, &digest, &source, &sourceSeq, &e.RecordedAt); err != nil {
+		if err := rows.Scan(&seq, &level, &kind, &channel, &connection, &e.Tool, &operation, &digest, &source, &sourceSeq, &e.RecordedAt, &e.Evidence); err != nil {
 			return nil, err
 		}
 		e.Seq, e.SourceSeq, e.RecordedAt = uint64(seq), uint64(sourceSeq), e.RecordedAt.UTC()
@@ -231,6 +270,60 @@ func ListExposure(ctx context.Context, q Querier, tenant ids.TenantID, attempt i
 	return out, rows.Err()
 }
 
+// CurrentExposure returns the rows that count: for each channel its latest row
+// only, and none when that row closed it.
+func CurrentExposure(rows []Exposure) []Exposure {
+	latest := map[ExposureChannelName]uint64{}
+	for _, r := range rows {
+		if r.Kind == ExposureChannel {
+			latest[r.Channel] = r.Seq
+		}
+	}
+	var out []Exposure
+	for _, r := range rows {
+		if r.Level != ExposureClosed && (r.Kind != ExposureChannel || latest[r.Channel] == r.Seq) {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
+// ListClosedChannelAttempts returns the provider's unfinished attempts that
+// last recorded one of channels as closed.
+func ListClosedChannelAttempts(ctx context.Context, q Querier, tenant ids.TenantID, provider ids.ProviderID, channels []ExposureChannelName) ([]ids.AttemptID, error) {
+	names := make([]string, len(channels))
+	for i, channel := range channels {
+		names[i] = string(channel)
+	}
+	rows, err := q.Query(ctx, `
+		select a.attempt_id::text from attempt a
+		where a.tenant_id = $1 and a.state not in ('migrated', 'completed', 'failed', 'terminated')
+			and exists (select 1 from provider_operation o where o.tenant_id = a.tenant_id and o.attempt_id = a.attempt_id and o.provider_id = $2)
+			and exists (
+				select 1 from attempt_exposure e
+				where e.tenant_id = a.tenant_id and e.attempt_id = a.attempt_id and e.level = 'closed' and e.channel = any($3)
+					and not exists (select 1 from attempt_exposure later where later.tenant_id = e.tenant_id
+						and later.attempt_id = e.attempt_id and later.channel = e.channel and later.seq > e.seq))
+		order by a.attempt_id`, tenant.String(), provider.String(), names)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []ids.AttemptID
+	for rows.Next() {
+		var raw string
+		if err := rows.Scan(&raw); err != nil {
+			return nil, err
+		}
+		id, err := parseID[ids.Attempt](`attempt.attempt_id`, raw)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, id)
+	}
+	return out, rows.Err()
+}
+
 // ExposureOrigin is a source behind an attempt's exposure. Recovery context is
 // followed to the entry it carries, so an origin is a connector result, a
 // brief or a channel.
@@ -244,12 +337,15 @@ type ExposureOrigin struct {
 }
 
 // ListExposureOrigins returns the origin of each of the attempt's exposure
-// rows numbered up to upTo, in sequence order.
+// rows numbered up to upTo, in sequence order. Of a channel's rows only the
+// latest counts, and a closed one is no origin.
 func ListExposureOrigins(ctx context.Context, q Querier, tenant ids.TenantID, attempt ids.AttemptID, upTo uint64) ([]ExposureOrigin, error) {
 	rows, err := q.Query(ctx, `
 		with recursive origin as (
 			select seq, level, kind, channel, connection_id, tool, operation_id, source_attempt_id, source_seq
-			from attempt_exposure where tenant_id = $1 and attempt_id = $2 and seq <= $3
+			from attempt_exposure own where tenant_id = $1 and attempt_id = $2 and seq <= $3 and level <> 'closed'
+				and not exists (select 1 from attempt_exposure later where later.tenant_id = $1 and later.attempt_id = $2
+					and later.channel = own.channel and later.seq > own.seq and later.seq <= $3)
 			union all
 			select o.seq, o.level, e.kind, e.channel, e.connection_id, e.tool, e.operation_id, e.source_attempt_id, e.source_seq
 			from origin o join attempt_exposure e

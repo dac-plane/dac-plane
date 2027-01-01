@@ -149,8 +149,8 @@ The record is append-only and kept at two levels that are never merged:
   the agent, for example after its grant is revoked, is recorded too.
 - **Unknown**: what dac-plane cannot see. Every new attempt records its brief
   and the channels into it: sandbox reads, hosted model tools, local
-  execution, the runtime host's egress and the environment's network. None of
-  these channels can be closed yet, so each is recorded as unknown.
+  execution, the runtime host's egress and the environment's network. Some can
+  be [closed](#closed-channels); the rest stay unknown.
 
 An attempt restarted from another's recovery context by a migration carries
 that attempt's record with it. A reworked attempt starts from the brief alone,
@@ -166,6 +166,33 @@ started earlier is first recorded with a `before_recording` entry, so what it
 received before then is never taken as absent. The task's events announce each
 entry by its kind and level only (see [events](surface-api.md#events)).
 
+### Close a channel { #closed-channels }
+
+dac-plane records a channel as closed only when two statements agree
+([ADR-0041](https://github.com/dac-plane/dac-plane/blob/main/docs/adr/0041-close-exposure-channels-when-work-is-sent.md)):
+your platform team names it in
+[`DAC_CLOSED_CHANNELS`](../reference/configuration.md#dac-plane), and the
+connected adapter offers the capability that covers it.
+
+| Channel | Capability | Offered by |
+|---|---|---|
+| `hosted_model_tools`, `local_execution` | `sources.mediated` | Codex, when commands run in the environment |
+| `environment_network` | `network.none` | No shipped adapter yet |
+| `host_egress` | None | Stays unknown; the statement is recorded |
+
+The brief and sandbox reads are never closed. Each statement is recorded with
+its evidence: `declared`, or `probed` if your team ran a test of that channel
+and it passed.
+
+The channel closes when the attempt's work is sent, and the work goes only to a
+connection that offered the capability. If an adapter without it connects while
+the attempt is still running, the channel is unknown again for the rest of that
+attempt.
+
+Run one adapter version for each provider. If connections with and without the
+capability serve the same provider and the first kind goes away, dac-plane does
+not reopen the channel.
+
 ## Ask before an exposed agent acts { #exposure-rules }
 
 Text an agent reads can try to steer it. An exposure rule makes dac-plane ask a
@@ -178,7 +205,9 @@ Use `ask` on observed exposure for actions that send data out of your company,
 such as posting a comment or sending mail. The call then runs without asking
 until the agent has received a connector result, and needs an approval after
 that. Leave the rest on `monitor`. An `ask` on unknown exposure asks on every
-call of that action, because every attempt has channels dac-plane cannot see.
+call of that action, because the brief and sandbox reads are always unknown. To
+ask only when a channel you expect to be closed is not, list that channel in
+`unknown_channels`.
 
 Before you enforce a rule,
 [count the approvals it would add](../operate/index.md#exposure-monitoring).

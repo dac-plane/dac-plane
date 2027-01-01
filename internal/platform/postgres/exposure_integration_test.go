@@ -108,7 +108,7 @@ func TestAttemptExposureIsNumberedAppendOnlyAndAnnounced(t *testing.T) {
 	if err := pool.QueryRow(ctx, `select array_agg(column_name::text order by ordinal_position) from information_schema.columns where table_name='attempt_exposure'`).Scan(&columns); err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"tenant_id", "attempt_id", "seq", "level", "kind", "channel", "connection_id", "tool", "operation_id", "result_digest", "source_attempt_id", "source_seq", "recorded_at"}
+	want := []string{"tenant_id", "attempt_id", "seq", "level", "kind", "channel", "connection_id", "tool", "operation_id", "result_digest", "source_attempt_id", "source_seq", "recorded_at", "evidence"}
 	if !slices.Equal(columns, want) {
 		t.Fatalf("attempt_exposure columns = %v, want %v", columns, want)
 	}

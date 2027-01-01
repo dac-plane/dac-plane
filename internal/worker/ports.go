@@ -2,6 +2,7 @@ package worker
 
 import (
 	"github.com/dac-plane/dac-plane/internal/contracts"
+	"github.com/dac-plane/dac-plane/internal/identity"
 	"github.com/dac-plane/dac-plane/internal/ids"
 )
 
@@ -20,6 +21,25 @@ type Ports interface {
 // given to New and the role options.
 func WithPorts(ports Ports) func(*Worker) {
 	return func(w *Worker) { w.lookup = ports }
+}
+
+// WithClosedChannels sets the exposure channels the operator states are closed
+// (ADR-0041).
+func WithClosedChannels(closed identity.ClosedChannels) func(*Worker) {
+	return func(w *Worker) { w.closed = closed }
+}
+
+// requiring restricts port to the adapter connections that negotiated
+// capability, or returns nil when none did. No capability restricts nothing.
+func requiring(port contracts.Port, capability contracts.Capability) contracts.Port {
+	if capability == "" {
+		return port
+	}
+	scoped, ok := port.(contracts.CapabilityScoped)
+	if !ok {
+		return nil
+	}
+	return scoped.Requiring(capability)
 }
 
 // port returns the provider's port in role, or nil.

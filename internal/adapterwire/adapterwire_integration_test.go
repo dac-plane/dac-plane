@@ -741,3 +741,49 @@ func TestAdapterWireSelectsArtifactDownloads(t *testing.T) {
 		time.Sleep(5 * time.Millisecond)
 	}
 }
+
+// TestAdapterWireRunsNegotiatedBeforeReady: the hook sees the selected
+// capabilities before the adapter may work, and its error refuses the
+// connection.
+func TestAdapterWireRunsNegotiatedBeforeReady(t *testing.T) {
+	refuse := errors.New("store unavailable")
+	selected := make(chan []contracts.Capability, 2)
+	answer := make(chan error, 2)
+	f := setup(t, adapterwire.Options{Negotiated: func(_ context.Context, registration contracts.ProviderRegistration, s []contracts.Capability) error {
+		if registration.Role != contracts.RoleRuntime {
+			return errors.New("wrong registration")
+		}
+		selected <- s
+		return <-answer
+	}})
+	subject := f.wire.Bind(t, f.tenant, f.provider, contracts.RoleRuntime, nil)
+	connect := func() *rawAdapter {
+		a, _, err := f.dial(t, f.wire.Token(t, subject, time.Hour))
+		if err != nil {
+			t.Fatal(err)
+		}
+		a.send(t, contracts.Frame{Kind: contracts.FrameLifecycle, Lifecycle: &contracts.Lifecycle{Phase: contracts.PhaseHello, Versions: []uint32{1}, Offered: []contracts.Capability{contracts.CapabilitySourcesMediated, contracts.CapabilityNetworkNone}}})
+		if got := <-selected; len(got) != 2 {
+			t.Fatalf("hook saw %v, want both capabilities", got)
+		}
+		if f.wire.Registry.Connections(f.tenant, f.provider, contracts.RoleRuntime) != 0 {
+			t.Fatal("the connection serves work before the hook returned")
+		}
+		return a
+	}
+	refused := connect()
+	answer <- refuse
+	select {
+	case <-refused.closed:
+	case <-time.After(5 * time.Second):
+		t.Fatal("a refused connection stayed open")
+	}
+	if len(refused.frames) != 0 {
+		t.Fatalf("a refused connection was answered %+v", <-refused.frames)
+	}
+	accepted := connect()
+	answer <- nil
+	if ready := accepted.next(t); ready.Kind != contracts.FrameLifecycle || ready.Lifecycle.Phase != contracts.PhaseReady {
+		t.Fatalf("negotiation answered %+v, want ready", ready)
+	}
+}

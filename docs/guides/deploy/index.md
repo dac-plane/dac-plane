@@ -54,8 +54,9 @@ Limits:
   Codex carries on without them.
 - Only the runtime adapter is confined. dac-plane, the other adapters, the artifact store and Keycloak keep their
   outbound access.
-- dac-plane does not yet record the runtime host's egress as closed
-  ([ADR-0036](https://github.com/dac-plane/dac-plane/blob/main/docs/adr/0036-decide-connector-calls-on-attempt-exposure.md)).
+- dac-plane keeps the runtime host's egress on the list of what it cannot see, even if you name `host_egress` in
+  `DAC_CLOSED_CHANNELS`. It records your statement beside it
+  ([ADR-0041](https://github.com/dac-plane/dac-plane/blob/main/docs/adr/0041-close-exposure-channels-when-work-is-sent.md)).
 
 ## Prerequisites
 

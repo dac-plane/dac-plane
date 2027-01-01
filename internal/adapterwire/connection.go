@@ -141,6 +141,12 @@ func (c *connection) negotiate() error {
 		frame = decoded
 	}
 	answer, failure := gate.Receive(frame)
+	if selected, open := gate.Selected(); failure == nil && open && c.registry.options.Negotiated != nil {
+		if err := c.registry.options.Negotiated(ctx, c.registration, selected.Selected); err != nil {
+			_ = c.conn.Close(websocket.StatusTryAgainLater, "dac-plane cannot accept the connection now")
+			return err
+		}
+	}
 	if answer != nil {
 		if err := c.write(ctx, *answer); err != nil {
 			return err

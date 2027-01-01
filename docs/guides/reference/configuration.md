@@ -32,6 +32,7 @@ use.
 | `DAC_ARTIFACT_DOWNLOAD_CA_FILE` | no | system roots | PEM bundle of the roots that sign those origins' certificates. When set, it replaces the system roots. Requires `DAC_ARTIFACT_DOWNLOAD_ORIGINS`. |
 | `DAC_SEALING_TSA_URLS` | no | | Comma-separated RFC 3161 time-stamping authority URLs that seal connector approvals for tenants with sealing on (ADR-0035), tried in order. Requires `DAC_SEALING_TRUST_ANCHORS_FILE`. |
 | `DAC_SEALING_TRUST_ANCHORS_FILE` | with TSA URLs | | PEM bundle of the roots a time-stamp token must chain to. Requires `DAC_SEALING_TSA_URLS`. |
+| `DAC_CLOSED_CHANNELS` | no | | Comma-separated exposure channels you state are [closed](../use/connectors.md#closed-channels): `hosted_model_tools`, `local_execution`, `environment_network` or `host_egress`. Add `=probed` to one if a test of it passed on this deployment; otherwise it is recorded as `declared`. A channel closes only if the adapter offers the capability too. Set the same list on every replica. |
 | `DAC_DEPLOYMENT` | no | `production` | `production` or `development`. Production refuses an identity configuration that trusts a development issuer. |
 
 ## dac-a2a-surface

@@ -25,6 +25,8 @@ guarantee: the operation identifier is its idempotency key, and it may offer `wi
 it can answer a redelivery from what it already did, across a process failure. A runtime adapter may offer
 `wire.CapabilityAgentInstructions` when it places a delegated task's `agent` role and instructions where its runtime
 takes standing instructions; dac-plane sends the field only to a connection that selected it.
+`wire.CapabilitySourcesMediated` and `wire.CapabilityNetworkNone` state that a way around dac-plane is closed; offer one
+only if a test shows it for every attempt the connection serves.
 
 ## Conformance
 

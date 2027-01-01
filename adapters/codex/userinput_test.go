@@ -45,7 +45,7 @@ func (f *fixture) negotiateUserInput(t *testing.T, selected ...string) func(wire
 			Token: func(context.Context) (adapterkit.Token, error) {
 				return adapterkit.Token{Value: "fixture-token", Expiry: time.Now().Add(time.Hour)}, nil
 			},
-			Provider: f.adapter.config.ProviderID, Role: wire.RoleRuntime, Handler: f.adapter, Offered: Offered(),
+			Provider: f.adapter.config.ProviderID, Role: wire.RoleRuntime, Handler: f.adapter, Offered: Offered(false),
 			TLS: &tls.Config{RootCAs: server.Client().Transport.(*http.Transport).TLSClientConfig.RootCAs, MinVersion: tls.VersionTLS12},
 		})
 	}()
@@ -269,5 +269,13 @@ func TestThreadsStartAndResumeWithHostedWebSearchDisabled(t *testing.T) {
 	}
 	if params := string(f.native.last("thread/start")); !strings.Contains(params, `"web_search":"disabled"`) {
 		t.Fatalf("thread/start params = %s", params)
+	}
+}
+
+// TestOfferedStatesMediatedSourcesOnlyWithAnEnvironment: commands that run
+// beside the adapter are a way around dac-plane.
+func TestOfferedStatesMediatedSourcesOnlyWithAnEnvironment(t *testing.T) {
+	if slices.Contains(Offered(false), wire.CapabilitySourcesMediated) || !slices.Contains(Offered(true), wire.CapabilitySourcesMediated) {
+		t.Fatalf("offered without an environment %v, with one %v", Offered(false), Offered(true))
 	}
 }
