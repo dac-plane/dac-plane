@@ -380,3 +380,57 @@ func TestExposureRulesNeedSchema27(t *testing.T) {
 		t.Fatalf("DownTo(26) = %v, want the refusal", err)
 	}
 }
+
+// TestRelaxedRuleEndsTheApprovalWait: a rule relaxed while its approval waits
+// lets the call run, so the approval is cancelled and the attempt and task
+// continue in the same transaction. The approval cannot be decided any more.
+func TestRelaxedRuleEndsTheApprovalWait(t *testing.T) {
+	s := newSurface(t)
+	s.setExposure(t, ruleFor(commentAction, identity.ExposureRule{OnUnknown: identity.ExposureAsk}))
+	e := prepareExposureCall(t, s, "rules-relaxed")
+	waiting, err := e.try(s, "create_comment", `{"number":7,"body":"x"}`)
+	if !errors.Is(err, application.ErrConnectorApprovalPending) {
+		t.Fatalf("call = %v, want an approval", err)
+	}
+	approval := e.openApproval(t, s)
+	s.setExposure(t, ruleFor(commentAction, identity.ExposureRule{OnUnknown: identity.ExposureMonitor}))
+	resumed, err := application.ResumeConnectorCall(s.ctx, s.pool, s.tenant, e.submission.Attempt.ID, waiting.Operation, waiting.Input)
+	if err != nil || resumed.State != store.CallAuthorized || resumed.Execution == nil || resumed.Execution.Source != identity.SourceStandingGrant {
+		t.Fatalf("relaxed call = %+v, %v; want authorized by a standing grant", resumed, err)
+	}
+	if a, err := store.GetAttention(s.ctx, s.pool, s.tenant, approval.ID); err != nil || a.State != lifecycle.AttentionCancelled {
+		t.Fatalf("approval = %+v, %v; want cancelled", a, err)
+	}
+	if a, err := store.GetAttempt(s.ctx, s.pool, s.tenant, e.submission.Attempt.ID); err != nil || a.State != lifecycle.AttemptExecuting {
+		t.Fatalf("attempt = %+v, %v; want executing", a, err)
+	}
+	if task, err := store.GetTask(s.ctx, s.pool, s.tenant, e.submission.Task.ID); err != nil || task.State == lifecycle.TaskWaitingInput {
+		t.Fatalf("task = %+v, %v; want no longer waiting", task, err)
+	}
+	e.tick(t, s)
+	if done, err := store.GetConnectorCall(s.ctx, s.pool, s.tenant, waiting.Operation); err != nil || done.Result == nil {
+		t.Fatalf("relaxed call was not dispatched: %+v, %v", done, err)
+	}
+}
+
+// TestRefusedApprovalRecordsNever: an approval made stale by a policy change
+// is refused by an existing check, so the evidence says never, not the ask
+// that was evaluated before that check ran.
+func TestRefusedApprovalRecordsNever(t *testing.T) {
+	s := newSurface(t)
+	rules := ruleFor(commentAction, identity.ExposureRule{OnUnknown: identity.ExposureAsk})
+	s.setExposure(t, rules)
+	e := prepareExposureCall(t, s, "rules-stale")
+	waiting, err := e.try(s, "create_comment", `{"number":7,"body":"x"}`)
+	if !errors.Is(err, application.ErrConnectorApprovalPending) {
+		t.Fatalf("call = %v, want an approval", err)
+	}
+	e.approve(t, s, "approve-stale")
+	s.setExposure(t, rules)
+	if _, err := application.ResumeConnectorCall(s.ctx, s.pool, s.tenant, e.submission.Attempt.ID, waiting.Operation, waiting.Input); !errors.Is(err, application.ErrConnectorDenied) {
+		t.Fatalf("stale approval = %v, want denied", err)
+	}
+	if outcome, _, d := e.lastUse(t, s); outcome != "denied" || d.Without != identity.PermissionNever || d.With != identity.PermissionNever || d.OnUnknown.Mode != identity.ExposureAsk {
+		t.Fatalf("refused use = %s %+v, want never with and without the rules", outcome, d)
+	}
+}

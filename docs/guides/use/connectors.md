@@ -187,7 +187,8 @@ The approval lists why it was raised: the connection, tool and operation of each
 result the attempt received, and each unseen channel the rule covers. It never
 includes the results' content. An approval covers that one call; the next one
 asks again. If a `deny` rule starts to apply while a call waits for approval,
-dac-plane cancels the approval and refuses the call.
+dac-plane cancels the approval and refuses the call. If the policy stops asking
+while a call waits, dac-plane cancels the approval and runs the call.
 
 ## Deployment controls { #runtime-network-boundary }
 

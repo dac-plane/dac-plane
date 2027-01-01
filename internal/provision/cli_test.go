@@ -59,6 +59,8 @@ func TestRunRefusesInvalidArgumentsBeforeOpeningTheDatabase(t *testing.T) {
 		"policy deny extra field":      {"set-policy", "-tenant", tenant, "-settings", `{}`, "-ceiling", `{}`, "-denies", `[{"action":"fs.write","target":"/etc","why":"x"}]`},
 		"policy deny no target":        {"set-policy", "-tenant", tenant, "-settings", `{}`, "-ceiling", `{}`, "-denies", `[{"action":"fs.write"}]`},
 		"policy exposure bad mode":     {"set-policy", "-tenant", tenant, "-settings", `{}`, "-ceiling", `{}`, "-exposure", `{"actions":{"connector.send_mail":{"on_observed":"always"}}}`},
+		"policy exposure null":         {"set-policy", "-tenant", tenant, "-settings", `{}`, "-ceiling", `{}`, "-exposure", `null`},
+		"policy exposure empty mode":   {"set-policy", "-tenant", tenant, "-settings", `{}`, "-ceiling", `{}`, "-exposure", `{"actions":{"connector.send_mail":{"on_observed":""}}}`},
 		"policy exposure typo":         {"set-policy", "-tenant", tenant, "-settings", `{}`, "-ceiling", `{}`, "-exposure", `{"actions":{"connector.send_mail":{"on_seen":"ask"}}}`},
 		"policy exposure bad channel":  {"set-policy", "-tenant", tenant, "-settings", `{}`, "-ceiling", `{}`, "-exposure", `{"actions":{"connector.send_mail":{"on_unknown":"ask","unknown_channels":["wifi"]}}}`},
 		"policy denies an object":      {"set-policy", "-tenant", tenant, "-settings", `{}`, "-ceiling", `{}`, "-denies", `{}`},

@@ -1,6 +1,8 @@
 package identity
 
 import (
+	"bytes"
+	"encoding/json"
 	"fmt"
 	"maps"
 	"slices"
@@ -54,6 +56,13 @@ type ExposureRule struct {
 	UnknownChannels []ExposureChannel `json:"unknown_channels,omitzero"`
 }
 
+// UnmarshalJSON refuses a null rule or field and an empty mode, as the policy
+// schema does. Read as absent, either would quietly become monitor.
+func (r *ExposureRule) UnmarshalJSON(data []byte) error {
+	type plain ExposureRule
+	return decodeExposure(data, (*plain)(r))
+}
+
 // Validate reports whether the modes and channels are known.
 func (r ExposureRule) Validate() error {
 	for _, mode := range []ExposureMode{r.OnObserved, r.OnUnknown} {
@@ -78,6 +87,32 @@ func (r ExposureRule) Validate() error {
 type ExposureRules struct {
 	Actions map[ActionClass]ExposureRule `json:"actions,omitempty"`
 	Reads   []ActionClass                `json:"reads,omitempty"`
+}
+
+// UnmarshalJSON refuses null rules and fields, as the policy schema does.
+func (r *ExposureRules) UnmarshalJSON(data []byte) error {
+	type plain ExposureRules
+	return decodeExposure(data, (*plain)(r))
+}
+
+// decodeExposure decodes an object of known fields, none of them null or an
+// empty string.
+func decodeExposure(data []byte, target any) error {
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return err
+	}
+	if fields == nil {
+		return fmt.Errorf("%w: exposure rules cannot be null", ErrInvalid)
+	}
+	for name, value := range fields {
+		if text := string(value); text == "null" || text == `""` {
+			return fmt.Errorf("%w: exposure field %q has no value; leave it out for its default", ErrInvalid, name)
+		}
+	}
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.DisallowUnknownFields()
+	return decoder.Decode(target)
 }
 
 // IsZero reports whether the rules change and name nothing.

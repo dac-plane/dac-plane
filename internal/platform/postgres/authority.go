@@ -110,7 +110,7 @@ func GetPolicy(ctx context.Context, q Querier, tenant ids.TenantID) (identity.Po
 	var generation int64
 	var settingsText, ceilingText, deniesText, exposureText *string
 	err := q.QueryRow(ctx, `
-		select generation, settings::text, ceiling::text, denies::text, (to_jsonb(policy)->'exposure')::text
+		select generation, settings::text, ceiling::text, denies::text, to_jsonb(policy)->>'exposure'
 		from policy where tenant_id = $1`,
 		tenant.String(),
 	).Scan(&generation, &settingsText, &ceilingText, &deniesText, &exposureText)

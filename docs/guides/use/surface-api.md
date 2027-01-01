@@ -192,7 +192,8 @@ Connector proposals use their separate `/attention/{attention}/connector-call` r
 [exposure rule](connectors.md#exposure-rules) asked for the approval, the proposal has `exposure_reasons`: one entry
 for each connector result (`level` `observed`, with `connection_id`, `tool` and `operation_id`) and each channel
 (`level` `unknown`, with `channel`) that matched the rule. Show them to the responder. Over A2A the same list is
-`exposureReasons` in the approval's data part.
+`exposureReasons` in the approval's data part, and a result's entry names its source with `connectionId`, `tool` and
+`operationId`.
 
 ## Connections and grants
 
