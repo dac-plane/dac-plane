@@ -7,6 +7,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/dac-plane/dac-plane/internal/application"
 	"github.com/dac-plane/dac-plane/internal/contracts"
 	"github.com/dac-plane/dac-plane/internal/ids"
 	"github.com/dac-plane/dac-plane/internal/lifecycle"
@@ -39,7 +40,7 @@ func (w *Worker) decisionRow(ctx context.Context, tenant ids.TenantID, row store
 	if err != nil || prepared == nil {
 		return err
 	}
-	port := w.port(tenant, prepared.operation.Provider, contracts.RoleRuntime)
+	port := requiring(w.port(tenant, prepared.operation.Provider, contracts.RoleRuntime), prepared.required)
 	if port == nil {
 		w.stats.SkippedNoPort.Add(1)
 		return w.releaseDecision(ctx, tenant, row, prepared, now)
@@ -129,6 +130,9 @@ type preparedDecision struct {
 	attention lifecycle.AttentionRequest
 	operation lifecycle.ProviderOperation
 	lease     store.AttemptLease
+	// required is the capability that closed the attempt's channels, which
+	// the serving connection must have negotiated.
+	required contracts.Capability
 }
 
 // prepareDecision claims a delivery row and runs the delivery checklist in
@@ -277,11 +281,15 @@ func (w *Worker) prepareDecision(ctx context.Context, tenant ids.TenantID, row s
 	if err := store.CheckAttemptLease(ctx, uow, tenant, attention.Attempt, lease); err != nil {
 		return nil, err
 	}
+	required, err := application.CloseChannels(ctx, uow, tenant, attention.Attempt, contracts.RoleRuntime, w.port(tenant, operation.Provider, contracts.RoleRuntime), w.closed, false, now)
+	if err != nil {
+		return nil, err
+	}
 	if err := commit(); err != nil {
 		return nil, err
 	}
 	w.stats.Claims.Add(1)
-	return &preparedDecision{claim: claim, attention: attention, operation: operation, lease: lease}, nil
+	return &preparedDecision{claim: claim, attention: attention, operation: operation, lease: lease, required: required}, nil
 }
 
 // lockDecisionSettlement uses the dispatch lock order for every post-send

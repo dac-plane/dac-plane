@@ -10,8 +10,10 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/dac-plane/dac-plane/internal/adapterwire"
+	"github.com/dac-plane/dac-plane/internal/application"
 	"github.com/dac-plane/dac-plane/internal/config"
 	"github.com/dac-plane/dac-plane/internal/connectorgateway"
 	"github.com/dac-plane/dac-plane/internal/contracts"
@@ -58,12 +60,16 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*Applicat
 		pool.Close()
 		return nil, err
 	}
-	adapters, err := adapterwire.NewRegistry(adapterwire.StoreResolver(pool), adapterwire.Options{})
+	adapters, err := adapterwire.NewRegistry(adapterwire.StoreResolver(pool), adapterwire.Options{
+		Negotiated: func(ctx context.Context, registration contracts.ProviderRegistration, selected []contracts.Capability) error {
+			return application.ReopenChannels(ctx, pool, registration, selected, time.Now().UTC())
+		},
+	})
 	if err != nil {
 		pool.Close()
 		return nil, err
 	}
-	options := []func(*worker.Worker){worker.WithPorts(adapters)}
+	options := []func(*worker.Worker){worker.WithPorts(adapters), worker.WithClosedChannels(cfg.ClosedChannels)}
 	var gatewayTokens *connectorgateway.Tokens
 	if cfg.ConnectorGatewayURL != "" {
 		gatewayTokens, err = connectorgateway.NewTokens([]byte(cfg.ConnectorGatewayKey))

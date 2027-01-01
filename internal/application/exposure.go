@@ -14,9 +14,8 @@ import (
 )
 
 // startChannels are the channels into every attempt that dac-plane cannot
-// see (ADR-0036). A channel is closed only by the operator's configuration
-// together with the adapter's negotiated capability, which nothing offers
-// yet, so each is recorded as unknown. Sandbox reads are never closed.
+// see (ADR-0036). Each is recorded as unknown; CloseChannels may close some
+// when the attempt's work is sent. Sandbox reads are never closed.
 var startChannels = []store.ExposureChannelName{
 	store.ChannelSandboxReads,
 	store.ChannelHostedModelTools,
@@ -220,7 +219,8 @@ func CarryExposure(ctx context.Context, u *store.UnitOfWork, tenant ids.TenantID
 		return err
 	}
 	carried := make([]store.Exposure, 0, len(rows))
-	for _, r := range rows {
+	// A channel closed in the source let nothing through to carry.
+	for _, r := range store.CurrentExposure(rows) {
 		carried = append(carried, store.Exposure{Level: r.Level, Kind: store.ExposureRecoveryContext, SourceAttempt: source, SourceSeq: r.Seq})
 	}
 	_, err = store.AppendExposure(ctx, u, tenant, target, at, carried...)

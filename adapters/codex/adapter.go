@@ -482,9 +482,14 @@ type agentInstructions struct {
 }
 
 // Offered lists the optional protocol capabilities this adapter implements,
-// for its hello.
-func Offered() []string {
-	return []string{wire.CapabilityAgentInstructions, wire.CapabilityConnectorGateway, wire.CapabilityAttentionQuestion}
+// for its hello. Hosted model tools are off on every thread, so it offers
+// wire.CapabilitySourcesMediated when commands run in the environment too.
+func Offered(commandsInEnvironment bool) []string {
+	offered := []string{wire.CapabilityAgentInstructions, wire.CapabilityConnectorGateway, wire.CapabilityAttentionQuestion}
+	if commandsInEnvironment {
+		offered = append(offered, wire.CapabilitySourcesMediated)
+	}
+	return offered
 }
 
 type environmentReference struct {

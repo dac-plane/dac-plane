@@ -1,12 +1,14 @@
 package config
 
 import (
+	"maps"
 	"os"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/dac-plane/dac-plane/internal/identity"
 	"github.com/dac-plane/dac-plane/internal/ids"
 )
 
@@ -239,5 +241,28 @@ func TestSealingConfigurationRequiresURLsAndAnchorsTogether(t *testing.T) {
 				t.Fatalf("SealingTSAURLs = %v, want %d", cfg.SealingTSAURLs, tc.want)
 			}
 		})
+	}
+}
+
+func TestClosedChannelsCarryTheirEvidence(t *testing.T) {
+	const variable = "DAC_CLOSED_CHANNELS"
+	load := func(value string) (Config, error) {
+		return Load(mapLookup(map[string]string{databaseURLEnv: "postgres://localhost/dac", variable: value}))
+	}
+	cfg, err := load("hosted_model_tools, local_execution=declared,environment_network=probed, host_egress")
+	want := identity.ClosedChannels{
+		identity.ChannelHostedModelTools: identity.EvidenceDeclared, identity.ChannelLocalExecution: identity.EvidenceDeclared,
+		identity.ChannelEnvironmentNetwork: identity.EvidenceProbed, identity.ChannelHostEgress: identity.EvidenceDeclared,
+	}
+	if err != nil || !maps.Equal(cfg.ClosedChannels, want) {
+		t.Fatalf("closed channels = %v, %v; want %v", cfg.ClosedChannels, err, want)
+	}
+	if cfg, err := load(""); err != nil || len(cfg.ClosedChannels) != 0 {
+		t.Fatalf("closed channels by default = %v, %v", cfg.ClosedChannels, err)
+	}
+	for _, refused := range []string{"brief", "sandbox_reads", "before_recording", "clipboard", "=probed", "host_egress=", "host_egress=tested", "host_egress,host_egress=probed"} {
+		if _, err := load(refused); err == nil || !strings.Contains(err.Error(), variable) {
+			t.Errorf("%s=%q error = %v, want a refusal", variable, refused, err)
+		}
 	}
 }

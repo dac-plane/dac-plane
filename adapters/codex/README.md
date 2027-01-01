@@ -93,5 +93,6 @@ Its observed status and limits are recorded in the issue evidence note. `just qu
 same kind of gate for commands running in a sandbox, recorded in
 [its evidence note](../../docs/architecture/codex-containment-108.md).
 `just qualify-codex-web-search` needs Docker and no credential: it runs the pinned app-server in a container with no
-network, against a loopback endpoint that records the model request, and fails if that request offers a hosted
-`web_search` tool.
+network, against a loopback endpoint that records the model request, and fails if that request offers any tool the
+app-server does not run itself, such as the hosted `web_search`. It is the evidence for hosted tools behind
+`sources.mediated`, which the adapter offers only when `DAC_CODEX_EXEC_SERVER_URL` sends commands to the environment.

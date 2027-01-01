@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/dac-plane/dac-plane/internal/identity"
 	"github.com/dac-plane/dac-plane/internal/ids"
 )
 
@@ -78,6 +79,9 @@ type Config struct {
 	// to. Both or neither; with neither, no tenant can seal.
 	SealingTSAURLs          []string
 	SealingTrustAnchorsFile string
+	// ClosedChannels are the exposure channels the operator states are closed
+	// (ADR-0041). One closes only with the adapter's capability as well.
+	ClosedChannels identity.ClosedChannels
 }
 
 // Load reads configuration through lookup. A secret-bearing setting may
@@ -172,6 +176,9 @@ func Load(lookup func(string) (string, bool)) (Config, error) {
 	if (len(cfg.SealingTSAURLs) == 0) != (cfg.SealingTrustAnchorsFile == "") {
 		return Config{}, errors.New("DAC_SEALING_TSA_URLS and DAC_SEALING_TRUST_ANCHORS_FILE must be configured together")
 	}
+	if cfg.ClosedChannels, err = closedChannels(setting(lookup, "DAC_CLOSED_CHANNELS", "")); err != nil {
+		return Config{}, err
+	}
 	if cfg.Deployment != DeploymentProduction && cfg.Deployment != DeploymentDevelopment {
 		return Config{}, errors.New("DAC_DEPLOYMENT must be production or development")
 	}
@@ -181,6 +188,32 @@ func Load(lookup func(string) (string, bool)) (Config, error) {
 		}
 	}
 	return cfg, nil
+}
+
+// closedChannels reads a comma-separated list of channel or channel=evidence.
+func closedChannels(raw string) (identity.ClosedChannels, error) {
+	var closed identity.ClosedChannels
+	for _, entry := range strings.Split(raw, ",") {
+		if entry = strings.TrimSpace(entry); entry == "" {
+			continue
+		}
+		name, evidence, stated := strings.Cut(entry, "=")
+		if !stated {
+			evidence = string(identity.EvidenceDeclared)
+		}
+		channel := identity.ExposureChannel(name)
+		if _, repeated := closed[channel]; repeated {
+			return nil, fmt.Errorf("DAC_CLOSED_CHANNELS lists %q twice", name)
+		}
+		if closed == nil {
+			closed = identity.ClosedChannels{}
+		}
+		closed[channel] = identity.ChannelEvidence(evidence)
+	}
+	if err := closed.Validate(); err != nil {
+		return nil, fmt.Errorf("DAC_CLOSED_CHANNELS: %w", err)
+	}
+	return closed, nil
 }
 
 // ValidateServe reports what serving needs beyond Load: the identity

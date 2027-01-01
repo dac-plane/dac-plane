@@ -55,6 +55,10 @@ Two rules matter more than any other:
 An adapter may offer `wire.CapabilityOperationReplay` only if it can answer a repeated delivery from what it already
 did, across a process restart. The shipped adapters keep a small journal on disk for this.
 
+Two adapters can serve one provider at the same time only if they share that state. dac-plane may ask either of them for
+the events of work the other one started. The shipped Codex adapter does not share its journal, so stop the old one before
+you start its replacement.
+
 A runtime adapter may offer `wire.CapabilityAgentInstructions` to take tasks delegated to an
 [agent](../use/agents.md). Its `start_turn` arguments then carry an `agent` object, with a `role` and optional
 `instructions`, beside the `brief`. Place them where the runtime takes standing instructions, apart from the brief: the
@@ -68,6 +72,17 @@ a `download`, an HTTPS URL that reads exactly that version, and its `expires_at`
 any other version. dac-plane fetches the URL itself, only from origins the operator lists, so it must reach
 the URL's host; it never stores or forwards it. A store that does not offer the capability is never sent the request,
 and its artifacts' content answers `503` to surfaces.
+
+Two capabilities are statements about what can reach the agent around dac-plane. They change no request. With the
+operator's configuration, they let dac-plane record an [exposure channel](../use/connectors.md#closed-channels) as
+closed ([ADR-0041](https://github.com/dac-plane/dac-plane/blob/main/docs/adr/0041-close-exposure-channels-when-work-is-sent.md)):
+
+- `wire.CapabilitySourcesMediated`, from a runtime adapter: the model is offered no tool its provider runs, such as web
+  search, and commands run only in the attempt's environment.
+- `wire.CapabilityNetworkNone`, from an environment adapter: environments have no network access over any protocol,
+  IPv6 included.
+
+Offer one only if it holds for every attempt the connection serves, resumed ones included, and a test shows it.
 
 A runtime adapter that can ask a person something in words offers `wire.CapabilityAttentionQuestion`. Use
 `adapterkit.CapabilitySelected` with the handler's context to check that the connection selected it. If the capability

@@ -171,7 +171,7 @@ fields:
 
 - `actions` maps an action class, `connector.` and the tool's name, to a rule:
     - `on_observed` applies once the attempt has received any connector result.
-    - `on_unknown` applies to what dac-plane cannot see, which today is part of every attempt. `unknown_channels`
+    - `on_unknown` applies to what dac-plane cannot see, which is part of every attempt. `unknown_channels`
       limits it to some of `brief`, `sandbox_reads`, `hosted_model_tools`, `local_execution`, `host_egress` and
       `environment_network`. An attempt that started before exposure was recorded matches whatever the limit.
     - Each is `monitor`, `ask` or `deny`. `monitor`, the default, changes nothing and records what the others would

@@ -53,6 +53,20 @@ const CapabilityArtifactDownload = "artifact.download"
 // question text on a connection that selected it.
 const CapabilityAttentionQuestion = "attention.question"
 
+// CapabilitySourcesMediated states that nothing reaches the model around
+// dac-plane from the runtime itself: no hosted model tool, such as web search,
+// is offered to the model, and commands run only in the attempt's environment.
+// A runtime adapter offers it only when that holds for every attempt the
+// connection serves, resumed ones included. It changes no request: with the
+// operator's configuration it lets dac-plane record those channels as closed.
+const CapabilitySourcesMediated = "sources.mediated"
+
+// CapabilityNetworkNone states that environments have no network access. An
+// environment adapter offers it only when its evidence covers every protocol,
+// IPv6 included, for every attempt the connection serves. It changes no
+// request, as CapabilitySourcesMediated.
+const CapabilityNetworkNone = "network.none"
+
 // DefaultMaxFrameBytes bounds one frame unless a peer configures another limit.
 const DefaultMaxFrameBytes = 1 << 20
 

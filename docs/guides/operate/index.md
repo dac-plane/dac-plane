@@ -121,6 +121,8 @@ prompt to delete data. From schema 26, every attempt records its
 connector decision, connector result or harness migration. Once any attempt has, the schema does not go back below 26.
 From schema 27, each connector decision records how the exposure rules came out. Once one has, or once a tenant has a
 rule, the schema does not go back below 27.
+Once any attempt has recorded a [closed channel](../use/connectors.md#closed-channels) or the evidence for one, the
+schema does not go back below 28.
 
 Version-to-version safety is proven in CI by `just test-operations-upgrade`, which upgrades a deployment of the last
 published release, v0.2.0, to the current tree on every pull request. The upgrade from v0.1.0 to v0.2.0 was proven the

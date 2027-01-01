@@ -185,6 +185,13 @@ const (
 	// CapabilityAttentionQuestion permits attention.requested entries to carry
 	// question text on a connection that selected it.
 	CapabilityAttentionQuestion Capability = "attention.question"
+	// CapabilitySourcesMediated is a runtime adapter's statement that no
+	// hosted model tool is offered to the model and that commands run only in
+	// the attempt's environment (ADR-0036). It changes no request.
+	CapabilitySourcesMediated Capability = "sources.mediated"
+	// CapabilityNetworkNone is an environment adapter's statement that the
+	// environments it provisions have no network access, over any protocol.
+	CapabilityNetworkNone Capability = "network.none"
 )
 
 // Lifecycle establishes or ends a session. A hello advertises supported

@@ -1307,7 +1307,7 @@ func TestMigrationRestartCarriesTheDelegatedAgentsInstructions(t *testing.T) {
 		t.Helper()
 		items := reapMigration(t, f, v.Pass.ID, map[ids.ProviderID]contracts.Port{f.provider: sourceRuntime, cmd.To: target}, environment, name, passes, &reaped, worker.WithConnectorGateway(func(tenant ids.TenantID, attempt ids.AttemptID) *contracts.GatewayAccess {
 			return &contracts.GatewayAccess{URL: "https://dac.example/connectors/mcp", Token: "migration-gateway-" + attempt.String()}
-		}))
+		}), worker.WithClosedChannels(allStated))
 		if len(items) != 1 {
 			t.Fatalf("items=%+v", items)
 		}
@@ -1326,7 +1326,7 @@ func TestMigrationRestartCarriesTheDelegatedAgentsInstructions(t *testing.T) {
 
 	// Once a runtime that negotiated them connects, the held restart carries
 	// the pinned revision's role and instructions.
-	current, err := simulator.NewRuntime(simulator.Config{Tenant: f.tenant, Provider: cmd.To, Hello: contracts.Lifecycle{Phase: contracts.PhaseHello, Versions: []uint32{1}, Offered: []contracts.Capability{contracts.CapabilityAgentInstructions, contracts.CapabilityConnectorGateway}}}, simulator.RuntimeScenario{MigrationReceipts: true})
+	current, err := simulator.NewRuntime(simulator.Config{Tenant: f.tenant, Provider: cmd.To, Hello: contracts.Lifecycle{Phase: contracts.PhaseHello, Versions: []uint32{1}, Offered: []contracts.Capability{contracts.CapabilityAgentInstructions, contracts.CapabilityConnectorGateway, contracts.CapabilitySourcesMediated}}}, simulator.RuntimeScenario{MigrationReceipts: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1351,7 +1351,18 @@ func TestMigrationRestartCarriesTheDelegatedAgentsInstructions(t *testing.T) {
 	}
 	// The target receives the source's recovery context, so it carries the
 	// source's exposure beside its own (ADR-0036, #240).
-	wantCarriedExposure(t, f, s.Attempt.ID, item.TargetAttempt)
+	added := wantCarriedExposure(t, f, s.Attempt.ID, item.TargetAttempt)
+	// The restart closes the target's own channels as a first start does
+	// (ADR-0041). The environment offered nothing, so its network stays
+	// unknown, and the source's unknown channels are still carried.
+	if len(added) != 3 || added[0].Channel != store.ChannelHostedModelTools || added[0].Level != store.ExposureClosed || added[1].Channel != store.ChannelLocalExecution ||
+		added[1].Level != store.ExposureClosed || added[2].Channel != store.ChannelHostEgress || added[2].Level != store.ExposureUnknown {
+		t.Fatalf("the restart recorded %+v, want its closed channels and the host's egress", added)
+	}
+	origins, err := store.ListExposureOrigins(f.ctx, f.pool, f.tenant, item.TargetAttempt, added[2].Seq)
+	if err != nil || !slices.ContainsFunc(origins, func(o store.ExposureOrigin) bool { return o.Channel == store.ChannelHostedModelTools }) {
+		t.Fatalf("target origins = %+v, %v; want the source's hosted tools still unknown", origins, err)
+	}
 }
 
 // reapMigration runs passes worker passes over the migration, each expiring

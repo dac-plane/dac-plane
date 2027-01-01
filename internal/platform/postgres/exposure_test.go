@@ -34,7 +34,11 @@ func TestExposureValidateHoldsEachKindToItsShape(t *testing.T) {
 	channel.Level, channel.Kind, channel.Channel = store.ExposureUnknown, store.ExposureChannel, store.ChannelBeforeRecording
 	carried := base
 	carried.Level, carried.Kind, carried.SourceAttempt, carried.SourceSeq = store.ExposureObserved, store.ExposureRecoveryContext, newExposureID[ids.Attempt](t), 3
-	for name, e := range map[string]store.Exposure{"connector result": result, "brief": brief, "channel": channel, "recovery context": carried} {
+	closed := channel
+	closed.Level, closed.Channel, closed.Evidence = store.ExposureClosed, store.ChannelHostedModelTools, identity.EvidenceDeclared
+	egress := channel
+	egress.Channel, egress.Evidence = store.ChannelHostEgress, identity.EvidenceProbed
+	for name, e := range map[string]store.Exposure{"connector result": result, "brief": brief, "channel": channel, "recovery context": carried, "closed channel": closed, "host egress with evidence": egress} {
 		if err := e.Validate(); err != nil {
 			t.Errorf("%s: Validate() = %v", name, err)
 		}
@@ -53,6 +57,15 @@ func TestExposureValidateHoldsEachKindToItsShape(t *testing.T) {
 		"unlisted channel":          func(e *store.Exposure) { *e = channel; e.Channel = "clipboard" },
 		"recovery from itself":      func(e *store.Exposure) { *e = carried; e.SourceAttempt = e.Attempt },
 		"recovery without seq":      func(e *store.Exposure) { *e = carried; e.SourceSeq = 0 },
+		"closed brief":              func(e *store.Exposure) { *e = brief; e.Level = store.ExposureClosed },
+		"closed recovery":           func(e *store.Exposure) { *e = carried; e.Level = store.ExposureClosed },
+		"closed sandbox reads":      func(e *store.Exposure) { *e = closed; e.Channel = store.ChannelSandboxReads },
+		"closed host egress":        func(e *store.Exposure) { *e = closed; e.Channel = store.ChannelHostEgress },
+		"closed before recording":   func(e *store.Exposure) { *e = closed; e.Channel = store.ChannelBeforeRecording },
+		"closed without evidence":   func(e *store.Exposure) { *e = closed; e.Evidence = "" },
+		"closed on other evidence":  func(e *store.Exposure) { *e = closed; e.Evidence = "assumed" },
+		"brief with evidence":       func(e *store.Exposure) { *e = brief; e.Evidence = identity.EvidenceDeclared },
+		"unknown with evidence":     func(e *store.Exposure) { *e = closed; e.Level = store.ExposureUnknown },
 		"no level":                  func(e *store.Exposure) { *e = brief; e.Level = "" },
 		"no kind":                   func(e *store.Exposure) { *e = brief; e.Kind = "" },
 		"no sequence":               func(e *store.Exposure) { *e = brief; e.Seq = 0 },

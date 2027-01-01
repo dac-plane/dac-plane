@@ -60,6 +60,9 @@ type Options struct {
 	StreamBuffer int
 	// Hello is dac-plane's side of negotiation (version 1).
 	Hello contracts.Lifecycle
+	// Negotiated, if set, runs once a connection's capabilities are selected
+	// and before the adapter is told it is ready. An error refuses it.
+	Negotiated func(ctx context.Context, registration contracts.ProviderRegistration, selected []contracts.Capability) error
 	// Now is the clock (time.Now).
 	Now func() time.Time
 }
@@ -90,6 +93,7 @@ func (o Options) withDefaults() Options {
 		o.Hello = contracts.Lifecycle{Phase: contracts.PhaseHello, Versions: []uint32{1}, Offered: []contracts.Capability{
 			contracts.CapabilityOperationReplay, contracts.CapabilityAgentInstructions, contracts.CapabilityConnectorGateway,
 			contracts.CapabilityArtifactDownload, contracts.CapabilityAttentionQuestion,
+			contracts.CapabilitySourcesMediated, contracts.CapabilityNetworkNone,
 		}}
 	}
 	if o.Now == nil {

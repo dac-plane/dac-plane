@@ -18,12 +18,13 @@ import (
 	"github.com/dac-plane/dac-plane/adapters/codex/appserver"
 )
 
-// TestPinnedAppServerOffersNoHostedWebSearch runs the pinned app-server named
+// TestPinnedAppServerOffersNoHostedTool runs the pinned app-server named
 // by DAC_CODEX_APP_SERVER against a loopback endpoint that records the model
-// request, and fails if the request offers a hosted web_search tool, whose
-// results would reach the model with no dac-plane record (#215).
+// request, and fails if the request offers a hosted tool, such as web_search,
+// whose results would reach the model with no dac-plane record (#215). This is
+// the evidence for hosted tools behind wire.CapabilitySourcesMediated.
 // `just qualify-codex-web-search` runs it in a container with no network.
-func TestPinnedAppServerOffersNoHostedWebSearch(t *testing.T) {
+func TestPinnedAppServerOffersNoHostedTool(t *testing.T) {
 	binary := os.Getenv("DAC_CODEX_APP_SERVER")
 	if !filepath.IsAbs(binary) {
 		t.Fatal("DAC_CODEX_APP_SERVER must name the pinned app-server by absolute path")
@@ -84,26 +85,43 @@ func TestPinnedAppServerOffersNoHostedWebSearch(t *testing.T) {
 		t.Fatal("the app-server sent no model request")
 	}
 	var request struct {
-		Tools []struct {
-			Type string `json:"type"`
-			Name string `json:"name"`
-		} `json:"tools"`
+		Tools []offeredTool `json:"tools"`
 	}
 	if err := json.Unmarshal(body, &request); err != nil {
 		t.Fatalf("the model request is not JSON: %v", err)
 	}
 	functions := 0
-	for _, tool := range request.Tools {
-		if strings.HasPrefix(tool.Type, "web_search") {
-			t.Fatalf("the model request offers a hosted %s tool", tool.Type)
-		}
-		if tool.Type == "function" {
-			functions++
+	// The app-server runs function and custom tools itself, and a namespace
+	// only groups tools. Any other type is one the model provider would run,
+	// such as web_search.
+	var check func(tools []offeredTool)
+	check = func(tools []offeredTool) {
+		for _, tool := range tools {
+			t.Logf("offered: %s %s", tool.Type, tool.Name)
+			switch tool.Type {
+			case "function":
+				functions++
+			case "custom":
+			case "namespace":
+				if len(tool.Tools) == 0 {
+					t.Fatalf("the model request offers namespace %q without naming its tools", tool.Name)
+				}
+				check(tool.Tools)
+			default:
+				t.Fatalf("the model request offers a %s tool, which the app-server does not run", tool.Type)
+			}
 		}
 	}
+	check(request.Tools)
 	// A request without the agent's own tools would pass for the wrong reason.
 	if functions == 0 {
 		t.Fatalf("the model request carries no function tool among %d tools", len(request.Tools))
 	}
-	t.Logf("the model request offers %d tools, none of them hosted web search", len(request.Tools))
+	t.Logf("the model request offers %d tools, none of them hosted", len(request.Tools))
+}
+
+type offeredTool struct {
+	Type  string        `json:"type"`
+	Name  string        `json:"name"`
+	Tools []offeredTool `json:"tools"`
 }

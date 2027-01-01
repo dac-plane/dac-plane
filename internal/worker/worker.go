@@ -13,6 +13,7 @@ import (
 
 	"github.com/dac-plane/dac-plane/internal/application"
 	"github.com/dac-plane/dac-plane/internal/contracts"
+	"github.com/dac-plane/dac-plane/internal/identity"
 	"github.com/dac-plane/dac-plane/internal/ids"
 	"github.com/dac-plane/dac-plane/internal/lifecycle"
 	store "github.com/dac-plane/dac-plane/internal/platform/postgres"
@@ -109,6 +110,7 @@ type Worker struct {
 	stats        Stats
 	gateway      func(ids.TenantID, ids.AttemptID) *contracts.GatewayAccess
 	sealer       *Sealer
+	closed       identity.ClosedChannels
 	wake         chan struct{}
 }
 

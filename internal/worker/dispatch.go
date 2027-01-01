@@ -239,6 +239,9 @@ func (w *Worker) dispatchRow(ctx context.Context, tenant ids.TenantID, row store
 			return w.releasePrepared(ctx, tenant, row, prepared, now, false)
 		}
 	}
+	if port = requiring(port, prepared.required); port == nil {
+		return w.releasePrepared(ctx, tenant, row, prepared, now, !prepared.replay)
+	}
 	request.Arguments = prepared.arguments
 
 	sendCtx, cancel := context.WithTimeout(ctx, min(w.cfg.SendTimeout, time.Until(body.Deadline)))
@@ -286,8 +289,11 @@ type preparedDispatch struct {
 	role      contracts.Role
 	// agent is the delegated agent's direction for a start_turn, nil for
 	// any other dispatch and for a task submitted to providers.
-	agent     *contracts.AgentInstructions
-	gateway   bool
+	agent   *contracts.AgentInstructions
+	gateway bool
+	// required is the capability that closed the attempt's channels, which
+	// the serving connection must have negotiated.
+	required  contracts.Capability
 	arguments json.RawMessage
 }
 
@@ -451,6 +457,11 @@ func (w *Worker) prepareDispatch(ctx context.Context, tenant ids.TenantID, row s
 		if gateway {
 			port = requiringGateway(port)
 		}
+		required, err := application.CloseChannels(ctx, uow, tenant, operation.Attempt, body.Role, port, w.closed, false, now)
+		if err != nil {
+			return nil, err
+		}
+		port = requiring(port, required)
 		if _, ok := port.(contracts.StableOperationReplayer); ok {
 			replay = true
 		} else {
@@ -626,6 +637,22 @@ func (w *Worker) prepareDispatch(ctx context.Context, tenant ids.TenantID, row s
 			}
 		}
 	}
+	// The connection that serves the attempt's start must have negotiated
+	// whatever closes its channels (ADR-0041).
+	var required contracts.Capability
+	if row.Record == lifecycle.RecordOperation && (body.Method == contracts.MethodStartTurn || body.Method == contracts.MethodProvision) {
+		port := w.port(tenant, operation.Provider, body.Role)
+		if agent != nil {
+			port = agentPort(port)
+		}
+		if gateway {
+			port = requiringGateway(port)
+		}
+		first := claim.Row.LastError == "" && row.Status != "processing"
+		if required, err = application.CloseChannels(ctx, uow, tenant, operation.Attempt, body.Role, port, w.closed, first, now); err != nil {
+			return nil, err
+		}
+	}
 	// Submission already records OperationDispatched when enqueueing. This
 	// static outbox marker distinguishes an actual send attempt from earlier
 	// yielded claims; governed rows need the same distinction so a release for
@@ -647,7 +674,7 @@ func (w *Worker) prepareDispatch(ctx context.Context, tenant ids.TenantID, row s
 		return nil, err
 	}
 	w.stats.Claims.Add(1)
-	return &preparedDispatch{claim: claim, operation: operation, lease: lease, replay: replay, role: body.Role, agent: agent, gateway: gateway, arguments: arguments}, nil
+	return &preparedDispatch{claim: claim, operation: operation, lease: lease, replay: replay, role: body.Role, agent: agent, gateway: gateway, required: required, arguments: arguments}, nil
 }
 
 // budgetSpent reports whether the row already burned its retry budget, and

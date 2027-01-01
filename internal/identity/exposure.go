@@ -47,6 +47,37 @@ func ExposureChannels() []ExposureChannel {
 	return []ExposureChannel{ChannelBrief, ChannelSandboxReads, ChannelHostedModelTools, ChannelLocalExecution, ChannelHostEgress, ChannelEnvironmentNetwork}
 }
 
+// ChannelEvidence is what backs an operator's statement that a channel is
+// closed.
+type ChannelEvidence string
+
+const (
+	// EvidenceDeclared is the operator's word alone.
+	EvidenceDeclared ChannelEvidence = "declared"
+	// EvidenceProbed is a passed qualification probe of the channel.
+	EvidenceProbed ChannelEvidence = "probed"
+)
+
+// ClosedChannels are the channels an operator states are closed, each with its
+// evidence. The statement alone closes none of them (ADR-0036).
+type ClosedChannels map[ExposureChannel]ChannelEvidence
+
+// Validate reports whether every channel can be stated closed. The brief's
+// authorship and sandbox reads are never closed.
+func (c ClosedChannels) Validate() error {
+	for channel, evidence := range c {
+		switch channel {
+		case ChannelHostedModelTools, ChannelLocalExecution, ChannelHostEgress, ChannelEnvironmentNetwork:
+		default:
+			return fmt.Errorf("%w: channel %q cannot be stated closed", ErrInvalid, channel)
+		}
+		if evidence != EvidenceDeclared && evidence != EvidenceProbed {
+			return fmt.Errorf("%w: unknown evidence %q for channel %q", ErrInvalid, evidence, channel)
+		}
+	}
+	return nil
+}
+
 // ExposureRule is a tenant's answer, for one action class, to what an attempt
 // has been exposed to. An absent mode is monitor. UnknownChannels limits
 // OnUnknown to those channels; absent, it matches every one.
