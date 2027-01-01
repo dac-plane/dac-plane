@@ -140,16 +140,18 @@ func (s *serving) waitReady(t *testing.T) {
 	for time.Now().Before(deadline) {
 		select {
 		case err := <-s.finished:
+			// Cleanup waits for a result, so keep this one until Serve runs again.
+			s.finished <- err
 			// freeAddr cannot reserve a port, so another process can take one
 			// before Serve listens on it. Any other early return is a failure.
-			if errors.Is(err, syscall.EADDRINUSE) && portsTaken < 3 {
-				portsTaken++
-				s.cfg.SurfaceAddr, s.cfg.AdapterAddr, s.cfg.OpsAddr = freeAddr(t), freeAddr(t), freeAddr(t)
-				s.serve()
-				continue
+			if !errors.Is(err, syscall.EADDRINUSE) || portsTaken == 3 {
+				t.Fatalf("Serve() returned before it was ready: %v", err)
 			}
-			s.finished <- err
-			t.Fatalf("Serve() returned before it was ready: %v", err)
+			portsTaken++
+			s.cfg.SurfaceAddr, s.cfg.AdapterAddr, s.cfg.OpsAddr = freeAddr(t), freeAddr(t), freeAddr(t)
+			<-s.finished
+			s.serve()
+			continue
 		default:
 		}
 		if code, body = s.get(t, s.cfg.OpsAddr, "/readyz", true); code == http.StatusOK {

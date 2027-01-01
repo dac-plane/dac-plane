@@ -186,9 +186,15 @@ Before you enforce a rule,
 The approval lists why it was raised: the connection, tool and operation of each
 result the attempt received, and each unseen channel the rule covers. It never
 includes the results' content. An approval covers that one call; the next one
-asks again. If a `deny` rule starts to apply while a call waits for approval,
-dac-plane cancels the approval and refuses the call. If the policy stops asking
-while a call waits, dac-plane cancels the approval and runs the call.
+asks again.
+
+The policy or the attempt's record can change while a call waits for approval.
+dac-plane checks the waiting call again while the agent's request is open, for
+up to two minutes, and after that when the agent retries the same tool with the
+same arguments. If a `deny` rule now applies, it cancels the approval and
+refuses the call. If the policy no longer asks, it cancels the approval and
+runs the call. Without a retry, the approval stays open until someone decides
+it or it expires, ten minutes after it was raised.
 
 ## Deployment controls { #runtime-network-boundary }
 
