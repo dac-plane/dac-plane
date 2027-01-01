@@ -55,6 +55,10 @@ Two rules matter more than any other:
 An adapter may offer `wire.CapabilityOperationReplay` only if it can answer a repeated delivery from what it already
 did, across a process restart. The shipped adapters keep a small journal on disk for this.
 
+Two adapters can serve one provider at the same time only if they share that state. dac-plane may ask either of them for
+the events of work the other one started. The shipped Codex adapter does not share its journal, so stop the old one before
+you start its replacement.
+
 A runtime adapter may offer `wire.CapabilityAgentInstructions` to take tasks delegated to an
 [agent](../use/agents.md). Its `start_turn` arguments then carry an `agent` object, with a `role` and optional
 `instructions`, beside the `brief`. Place them where the runtime takes standing instructions, apart from the brief: the

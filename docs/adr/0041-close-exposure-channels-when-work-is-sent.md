@@ -48,6 +48,10 @@ offer `network.none`.** Its live qualification still covers IPv4 HTTPS only.
 - A channel is closed on the word of the adapter and the operator. dac-plane cannot observe it.
 - Cancellations, stops and event streams may use a connection without the capability. They carry nothing into the
   attempt.
+- Adapters that serve one provider at the same time must share the state they keep on its operations. Any of them may
+  be asked for an attempt's stream or stop, and one that does not know the operation cannot answer. This holds whatever
+  they offer. The shipped Codex adapter keeps its journal in a local file, so running two at once, even during an
+  upgrade, is not supported: stop the old one before the new one connects.
 
 ## Alternatives considered
 

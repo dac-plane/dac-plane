@@ -283,3 +283,60 @@ func TestAnswersGoOnlyWhereTheChannelStaysClosed(t *testing.T) {
 		})
 	}
 }
+
+// lostPort is a connection that closes between the send marker and the send.
+type lostPort struct{ contracts.Port }
+
+func (p lostPort) Requiring(capability contracts.Capability) contracts.Port {
+	if scoped, ok := p.Port.(contracts.CapabilityScoped); !ok || scoped.Requiring(capability) == nil {
+		return nil
+	}
+	return p
+}
+
+func (lostPort) Send(context.Context, contracts.Request) (contracts.Reply, error) {
+	return contracts.Reply{}, contracts.ErrNotDelivered
+}
+
+// TestUndeliveredStartReachesAReplacementWithoutTheCapability: the adapter that
+// closed the channels is gone before the start reached it, and its replacement
+// connected before that closure was committed, so the endpoint's check missed
+// it. The retry reopens the channels and starts the attempt.
+func TestUndeliveredStartReachesAReplacementWithoutTheCapability(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, lifecycle.HarnessLive)
+	s := f.submit(t, f.submitCommand("closed-start-retry"))
+	f.dispatchPendingEnvironments(t)
+	tick := func(ports func(*worker.Worker)) {
+		t.Helper()
+		w, err := worker.New(f.pool, slog.New(slog.NewTextHandler(io.Discard, nil)), nil, worker.DefaultConfig(), "closed-start-retry", ports, worker.WithClosedChannels(allStated))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := w.Tick(f.ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	hostedToolsClosed := func() bool {
+		return !slices.Contains(unknownChannels(listExposure(t, f, s.Attempt.ID)), store.ChannelHostedModelTools)
+	}
+	runtime := func(offers []contracts.Capability) *simulator.Runtime {
+		rt, err := simulator.NewRuntime(simulator.Config{Tenant: f.tenant, Provider: f.provider, Hello: offering(offers)}, simulator.RuntimeScenario{
+			Operations: map[ids.OperationID]simulator.RuntimeOp{s.Operation.ID: {Reply: simulator.Accepted(nil), Effect: simulator.TurnStarted}},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return rt
+	}
+
+	tick(wiretest.Wrap(t, f.pool, f.tenant, f.provider, runtime(mediated), func(port contracts.Port) contracts.Port { return lostPort{port} }))
+	if !hostedToolsClosed() {
+		t.Fatal("the undelivered start did not close the channel")
+	}
+	replacement := runtime(nil)
+	tick(wiretest.Ports(t, f.pool, f.tenant, map[ids.ProviderID]contracts.Port{f.provider: replacement}))
+	if got := replacement.Ledger().Deliveries(s.Operation.ID); got != 1 || hostedToolsClosed() {
+		t.Fatalf("the replacement got %d starts, channel closed %v; want one start and the channel unknown", got, hostedToolsClosed())
+	}
+}
