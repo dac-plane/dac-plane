@@ -37,7 +37,7 @@ func offering(capabilities []contracts.Capability) contracts.Lifecycle {
 
 // startWith provisions and starts a submitted attempt through adapters that
 // offer the given capabilities, with the operator's stated closed channels.
-func (f *fixture) startWith(t *testing.T, s application.Submission, stated identity.ClosedChannels, environmentOffers, runtimeOffers []contracts.Capability) {
+func (f *fixture) startWith(t *testing.T, s application.Submission, stated identity.ClosedChannels, environmentOffers, runtimeOffers []contracts.Capability) *simulator.Runtime {
 	t.Helper()
 	runtime, err := simulator.NewRuntime(simulator.Config{Tenant: f.tenant, Provider: f.provider, Hello: offering(runtimeOffers)}, simulator.RuntimeScenario{
 		Operations: map[ids.OperationID]simulator.RuntimeOp{s.Operation.ID: {Reply: simulator.Accepted(nil), Effect: simulator.TurnStarted}},
@@ -72,6 +72,7 @@ func (f *fixture) startWith(t *testing.T, s application.Submission, stated ident
 	if runtime.Ledger().Deliveries(s.Operation.ID) != 1 {
 		t.Fatalf("the start was delivered %d times, want once", runtime.Ledger().Deliveries(s.Operation.ID))
 	}
+	return runtime
 }
 
 // unknownChannels lists the channels still on the attempt's unknown list.
@@ -222,5 +223,63 @@ func TestSchema27KeepsEveryChannelUnknown(t *testing.T) {
 	}
 	if err := application.ReopenChannels(f.ctx, f.pool, contracts.ProviderRegistration{Tenant: f.tenant, Provider: f.provider, Role: contracts.RoleRuntime}, nil, time.Now().UTC()); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// TestAnswersGoOnlyWhereTheChannelStaysClosed: an adapter without the
+// capability may already be connected when the channel closes, which the
+// endpoint's check cannot see. An answer then goes to a connection with the
+// capability, or reopens the channel when none is left.
+func TestAnswersGoOnlyWhereTheChannelStaysClosed(t *testing.T) {
+	t.Parallel()
+	for name, capableLeft := range map[string]bool{"a capable connection is left": true, "only an incapable one is left": false} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newFixture(t, lifecycle.HarnessLive)
+			s := f.submit(t, f.submitCommand("closed-answer"))
+			started := f.startWith(t, s, allStated, noNetwork, mediated)
+			if got := f.ingest(t, f.event(started, s, 1, simulator.RowsFrame(false, row(1, contracts.EntryRuntimeStarted, contracts.RuntimeStarted{NativeRef: "closed-answer"})))); got.Applied != 1 {
+				t.Fatalf("start ingestion = %+v", got)
+			}
+			f.raise(t, started, s, 2, approval("a-1", f.at.Add(time.Hour)))
+			f.propose(t, "a-1", approvalInput)
+			f.decide(t, f.decideCommand("d-1", f.attention(t, s), lifecycle.DecisionDeny))
+
+			steerable := func(offers []contracts.Capability) *simulator.Runtime {
+				rt, err := simulator.NewRuntime(simulator.Config{Tenant: f.tenant, Provider: f.provider, Hello: offering(offers)}, simulator.RuntimeScenario{
+					Operations: map[ids.OperationID]simulator.RuntimeOp{s.Operation.ID: {Reply: simulator.Accepted(nil), Effect: simulator.TurnSteered}},
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+				return rt
+			}
+			incapable, capable := steerable(nil), steerable(mediated)
+			wire := wiretest.For(t, f.pool)
+			wire.Serve(t, f.tenant, f.provider, incapable)
+			if capableLeft {
+				wire.Connect(t, wire.Bind(t, f.tenant, f.provider, contracts.RoleRuntime, nil), f.provider, capable)
+				for deadline := time.Now().Add(10 * time.Second); wire.Registry.Connections(f.tenant, f.provider, contracts.RoleRuntime) != 2; time.Sleep(5 * time.Millisecond) {
+					if time.Now().After(deadline) {
+						t.Fatal("the second adapter never connected")
+					}
+				}
+			}
+			w, err := worker.New(f.pool, slog.New(slog.NewTextHandler(io.Discard, nil)), nil, worker.DefaultConfig(), "closed-answer", worker.WithPorts(wire.Registry), worker.WithClosedChannels(allStated))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := w.Tick(f.ctx); err != nil {
+				t.Fatal(err)
+			}
+			if delivered := f.attention(t, s); delivered.State != lifecycle.AttentionDelivered {
+				t.Fatalf("the answer is %s, want delivered", delivered.State)
+			}
+			toCapable, toIncapable := len(capable.Ledger().Sent()), len(incapable.Ledger().Sent())
+			closed := !slices.Contains(unknownChannels(listExposure(t, f, s.Attempt.ID)), store.ChannelHostedModelTools)
+			if capableLeft && (toCapable != 1 || toIncapable != 0 || !closed) || !capableLeft && (toIncapable != 1 || closed) {
+				t.Fatalf("capable got %d sends, incapable %d, channel closed %v", toCapable, toIncapable, closed)
+			}
+		})
 	}
 }

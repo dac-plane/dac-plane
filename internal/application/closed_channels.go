@@ -24,11 +24,14 @@ func closingCapability(role contracts.Role) (contracts.Capability, []store.Expos
 	return "", nil
 }
 
-// CloseChannels runs in the transaction that commits the send of an attempt's
-// start or provision. On the first send it records as closed each channel the
+// CloseChannels runs in the transaction that commits a send into an attempt: its
+// start, its provision or an answer. On the first send it records as closed each channel the
 // operator states is closed and port's adapter covers with its capability
 // (ADR-0041); neither alone is enough. It returns the capability the serving
 // connection must have negotiated, or none when no such channel is closed.
+//
+// On a later send, when only connections without the capability are left to
+// serve a closed channel's attempt, it records the channel as unknown again.
 //
 // A runtime's first send also records the operator's statement about the
 // host's egress, which stays unknown. The caller holds the attempt's row lock.
@@ -45,8 +48,15 @@ func CloseChannels(ctx context.Context, u *store.UnitOfWork, tenant ids.TenantID
 	if err != nil {
 		return "", err
 	}
-	if slices.ContainsFunc(channels, func(c store.ExposureChannelName) bool { return channelClosed(rows, c) }) {
-		return capability, nil
+	scoped, ok := port.(contracts.CapabilityScoped)
+	capable := ok && scoped.Requiring(capability) != nil
+	if reopened := reopening(rows, channels); len(reopened) != 0 {
+		// Without any connection nothing is sent, so nothing reopens.
+		if capable || port == nil {
+			return capability, nil
+		}
+		_, err := store.AppendExposure(ctx, u, tenant, attempt, at, reopened...)
+		return "", err
 	}
 	// An attempt without rows started before recording began, and what it
 	// received then could have come through any channel.
@@ -60,7 +70,7 @@ func CloseChannels(ctx context.Context, u *store.UnitOfWork, tenant ids.TenantID
 	}
 	var entries []store.Exposure
 	required := contracts.Capability("")
-	if scoped, ok := port.(contracts.CapabilityScoped); ok && scoped.Requiring(capability) != nil {
+	if capable {
 		for _, channel := range channels {
 			if evidence, closed := stated[identity.ExposureChannel(channel)]; closed && !recorded(channel) {
 				entries = append(entries, store.Exposure{Level: store.ExposureClosed, Kind: store.ExposureChannel, Channel: channel, Evidence: evidence})
@@ -76,6 +86,17 @@ func CloseChannels(ctx context.Context, u *store.UnitOfWork, tenant ids.TenantID
 	}
 	_, err = store.AppendExposure(ctx, u, tenant, attempt, at, entries...)
 	return required, err
+}
+
+// reopening returns an unknown entry for each of channels that is closed.
+func reopening(rows []store.Exposure, channels []store.ExposureChannelName) []store.Exposure {
+	var entries []store.Exposure
+	for _, channel := range channels {
+		if channelClosed(rows, channel) {
+			entries = append(entries, store.Exposure{Level: store.ExposureUnknown, Kind: store.ExposureChannel, Channel: channel})
+		}
+	}
+	return entries
 }
 
 // channelClosed reports whether the channel's latest row closed it.
@@ -126,12 +147,7 @@ func reopenAttempt(ctx context.Context, pool *pgxpool.Pool, tenant ids.TenantID,
 	if err != nil {
 		return err
 	}
-	var entries []store.Exposure
-	for _, channel := range channels {
-		if channelClosed(rows, channel) {
-			entries = append(entries, store.Exposure{Level: store.ExposureUnknown, Kind: store.ExposureChannel, Channel: channel})
-		}
-	}
+	entries := reopening(rows, channels)
 	if len(entries) == 0 {
 		return nil
 	}

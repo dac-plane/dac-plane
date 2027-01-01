@@ -185,13 +185,10 @@ its evidence: `declared`, or `probed` if your team ran a test of that channel
 and it passed.
 
 The channel closes when the attempt's work is sent, and the work goes only to a
-connection that offered the capability. If an adapter without it connects while
-the attempt is still running, the channel is unknown again for the rest of that
-attempt.
-
-Run one adapter version for each provider. If connections with and without the
-capability serve the same provider and the first kind goes away, dac-plane does
-not reopen the channel.
+connection that offered the capability. So does everything sent later, such as
+an answer to the agent's question. If an adapter without the capability connects
+while the attempt is still running, or is the only one left to send to, the
+channel is unknown again for the rest of that attempt.
 
 ## Ask before an exposed agent acts { #exposure-rules }
 

@@ -24,8 +24,11 @@ and `local_execution`; `network.none` covers `environment_network`. The latest e
 counts.
 
 **A later connection without the capability reopens the channel.** Before such a connection is ready, dac-plane appends
-an unknown entry to each of its provider's live attempts that had the channel closed. A reopened channel stays unknown
-for the rest of the attempt.
+an unknown entry to each of its provider's live attempts that had the channel closed. Every later send into the
+attempt, such as an answer to its question, also goes only to a connection with the capability. If only connections
+without it are left, the transaction that commits the send reopens the channel first. This covers a connection that was
+already open, on this replica or another, when the channel closed. A reopened channel stays unknown for the rest of the
+attempt.
 
 **The operator names closed channels in `DAC_CLOSED_CHANNELS`, and says whether a probe passed.** Each entry is a
 channel name, recorded as `declared`, or `channel=probed`, recorded as `probed`. dac-plane does not run the probe: the
@@ -43,9 +46,8 @@ offer `network.none`.** Its live qualification still covers IPv4 HTTPS only.
 ## Limits
 
 - A channel is closed on the word of the adapter and the operator. dac-plane cannot observe it.
-- While connections with and without the capability serve one provider at the same time, work is sent to one that has
-  it. If that one then goes away and the other was already connected, the channel is not reopened. Run one adapter
-  version for each provider.
+- Cancellations, stops and event streams may use a connection without the capability. They carry nothing into the
+  attempt.
 
 ## Alternatives considered
 
