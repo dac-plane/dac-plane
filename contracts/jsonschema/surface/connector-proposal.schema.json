@@ -36,6 +36,39 @@
     },
     "input_digest": {
       "$ref": "../identity/common.schema.json#/$defs/digest"
+    },
+    "exposure_reasons": {
+      "description": "Present when a tenant exposure rule asked for this approval: each source that matched it, without result content.",
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "oneOf": [
+          {
+            "description": "A connector result the attempt received.",
+            "type": "object",
+            "required": ["level", "connection_id", "tool", "operation_id"],
+            "additionalProperties": false,
+            "properties": {
+              "level": { "const": "observed" },
+              "connection_id": { "$ref": "../identity/common.schema.json#/$defs/uuidv7" },
+              "tool": { "type": "string", "pattern": "^[a-z][a-z0-9_]{0,47}$" },
+              "operation_id": { "$ref": "../identity/common.schema.json#/$defs/uuidv7" }
+            }
+          },
+          {
+            "description": "A channel into the attempt that dac-plane cannot see.",
+            "type": "object",
+            "required": ["level", "channel"],
+            "additionalProperties": false,
+            "properties": {
+              "level": { "const": "unknown" },
+              "channel": {
+                "enum": ["brief", "sandbox_reads", "hosted_model_tools", "local_execution", "host_egress", "environment_network", "before_recording"]
+              }
+            }
+          }
+        ]
+      }
     }
   }
 }

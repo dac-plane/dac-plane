@@ -316,13 +316,13 @@ func (p *Provisioner) QualifyHarness(ctx context.Context, tenant ids.TenantID, p
 	return harness, err
 }
 
-// SetPolicy replaces tenant's authority policy with settings, ceiling and
-// denies, advancing its generation so authority issued under the previous
-// policy stops being honoured. The same settings, ceiling and denies (in the
-// same order) change nothing. A policy changed concurrently, between this
+// SetPolicy replaces tenant's authority policy with settings, ceiling, denies
+// and exposure rules, advancing its generation so authority issued under the
+// previous policy stops being honoured. The same policy (lists in the same
+// order) changes nothing. A policy changed concurrently, between this
 // call's read and its update, is ErrConflict.
-func (p *Provisioner) SetPolicy(ctx context.Context, tenant ids.TenantID, settings, ceiling map[identity.ActionClass]identity.Permission, denies []identity.DenyPolicy) (identity.Policy, error) {
-	if err := validatePolicy(tenant, settings, ceiling, denies); err != nil {
+func (p *Provisioner) SetPolicy(ctx context.Context, tenant ids.TenantID, settings, ceiling map[identity.ActionClass]identity.Permission, denies []identity.DenyPolicy, exposure identity.ExposureRules) (identity.Policy, error) {
+	if err := validatePolicy(tenant, settings, ceiling, denies, exposure); err != nil {
 		return identity.Policy{}, err
 	}
 	var policy identity.Policy
@@ -331,7 +331,7 @@ func (p *Provisioner) SetPolicy(ctx context.Context, tenant ids.TenantID, settin
 		if err != nil {
 			return err
 		}
-		if maps.Equal(current.Settings, settings) && maps.Equal(current.Ceiling, ceiling) && slices.Equal(current.Denies, denies) {
+		if maps.Equal(current.Settings, settings) && maps.Equal(current.Ceiling, ceiling) && slices.Equal(current.Denies, denies) && current.Exposure.Equal(exposure) {
 			policy = current
 			return nil
 		}
@@ -340,8 +340,11 @@ func (p *Provisioner) SetPolicy(ctx context.Context, tenant ids.TenantID, settin
 		}
 		policy, err = store.UpdatePolicyGeneration(ctx, u, store.PolicyUpdate{
 			Tenant: tenant, ExpectedGeneration: current.Generation, NextGeneration: current.Generation + 1,
-			Settings: settings, Ceiling: ceiling, Denies: denies, At: p.now().UTC(),
+			Settings: settings, Ceiling: ceiling, Denies: denies, Exposure: exposure, At: p.now().UTC(),
 		})
+		if errors.Is(err, store.ErrSchemaUnavailable) {
+			return fmt.Errorf("%w: exposure rules need schema 27; run dac-plane migrate up first", err)
+		}
 		if errors.Is(err, store.ErrStaleVersion) {
 			return fmt.Errorf("%w: the policy of tenant %s changed concurrently; repeat the operation", ErrConflict, tenant)
 		}
@@ -353,10 +356,10 @@ func (p *Provisioner) SetPolicy(ctx context.Context, tenant ids.TenantID, settin
 	return policy, err
 }
 
-// validatePolicy reports whether settings, ceiling and denies form a valid
-// policy for tenant, so a caller can refuse them before opening a database.
-func validatePolicy(tenant ids.TenantID, settings, ceiling map[identity.ActionClass]identity.Permission, denies []identity.DenyPolicy) error {
-	return identity.Policy{Tenant: tenant, Generation: 1, Settings: settings, Ceiling: ceiling, Denies: denies}.Validate()
+// validatePolicy reports whether the parts form a valid policy for tenant, so
+// a caller can refuse them before opening a database.
+func validatePolicy(tenant ids.TenantID, settings, ceiling map[identity.ActionClass]identity.Permission, denies []identity.DenyPolicy, exposure identity.ExposureRules) error {
+	return identity.Policy{Tenant: tenant, Generation: 1, Settings: settings, Ceiling: ceiling, Denies: denies, Exposure: exposure}.Validate()
 }
 
 // SetSealing sets whether tenant seals its connector approvals: off,

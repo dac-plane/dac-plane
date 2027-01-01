@@ -214,7 +214,8 @@ func TestConnectorApprovalRequiresTheVisibleProposal(t *testing.T) {
 				http.NotFound(w, r)
 				return
 			}
-			writeJSON(w, map[string]any{"attention_id": otherID, "attention_version": 2, "connection_id": otherID, "tool": "update_ticket", "input": map[string]string{"title": "Verified"}, "input_digest": digest})
+			writeJSON(w, map[string]any{"attention_id": otherID, "attention_version": 2, "connection_id": otherID, "tool": "update_ticket", "input": map[string]string{"title": "Verified"}, "input_digest": digest,
+				"exposure_reasons": []any{map[string]any{"level": "observed", "connection_id": agentID, "tool": "web_search", "operation_id": taskID}, map[string]any{"level": "unknown", "channel": "host_egress"}}})
 		case "POST " + api + "/attention/" + otherID + "/decisions":
 			var got map[string]string
 			if json.NewDecoder(r.Body).Decode(&got) != nil || len(got) != 1 || got["kind"] != "approve_once" || r.Header.Get("If-Match") != `"2"` || r.Header.Get("Authorization") != "Bearer owner" {
@@ -229,8 +230,10 @@ func TestConnectorApprovalRequiresTheVisibleProposal(t *testing.T) {
 	get := fmt.Sprintf(`{"jsonrpc":"2.0","id":1,"method":"GetTask","params":{"id":%q}}`, taskID)
 	if owner := request(h, "POST", path+"/rpc", "owner", "1.0", get).Body.String(); !strings.Contains(owner, "update_ticket") || !strings.Contains(owner, "approve_once") {
 		t.Fatalf("owner proposal = %s", owner)
+	} else if want := fmt.Sprintf(`"exposureReasons":[{"connectionId":%q,"level":"observed","operationId":%q,"tool":"web_search"},{"channel":"host_egress","level":"unknown"}]`, agentID, taskID); !strings.Contains(owner, want) || !strings.Contains(owner, "policy asks for this approval") {
+		t.Fatalf("owner proposal = %s, want %s", owner, want)
 	}
-	if reader := request(h, "POST", path+"/rpc", "reader", "1.0", get).Body.String(); strings.Contains(reader, "update_ticket") || strings.Contains(reader, "approve_once") {
+	if reader := request(h, "POST", path+"/rpc", "reader", "1.0", get).Body.String(); strings.Contains(reader, "update_ticket") || strings.Contains(reader, "exposureReasons") || strings.Contains(reader, "approve_once") {
 		t.Fatalf("reader received owner-only proposal = %s", reader)
 	}
 	approve := func(bearer, inputDigest string) string {

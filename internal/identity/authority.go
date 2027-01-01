@@ -204,6 +204,8 @@ type Policy struct {
 	Settings   map[ActionClass]Permission `json:"settings,omitempty"`
 	Ceiling    map[ActionClass]Permission `json:"ceiling,omitempty"`
 	Denies     []DenyPolicy               `json:"denies,omitempty"`
+	// Exposure can only keep or lower what the rest permits (ADR-0036).
+	Exposure ExposureRules `json:"exposure,omitzero"`
 }
 
 // Validate reports whether the policy is well formed. A setting above the
@@ -227,7 +229,7 @@ func (p Policy) Validate() error {
 			return err
 		}
 	}
-	return nil
+	return p.Exposure.Validate()
 }
 
 // Effective returns the tenant's permission for an action class, clamped by
@@ -372,6 +374,8 @@ const (
 	DenialAboveCeiling    DenialReason = "above_ceiling"
 	DenialByPolicy        DenialReason = "denied_by_policy"
 	DenialHookRejected    DenialReason = "hook_rejected"
+	// DenialExposed is an exposure rule's refusal (ADR-0036).
+	DenialExposed DenialReason = "exposed"
 )
 
 // DenialReasons lists every valid DenialReason.
@@ -380,7 +384,7 @@ func DenialReasons() []DenialReason {
 		DenialNoGrant, DenialCrossTenant, DenialWrongAttempt, DenialWrongAudience,
 		DenialWrongAction, DenialWrongOperation, DenialInputMismatch, DenialScopeMismatch,
 		DenialRevoked, DenialRetired, DenialNotYetValid, DenialExpired,
-		DenialStaleGeneration, DenialAboveCeiling, DenialByPolicy, DenialHookRejected,
+		DenialStaleGeneration, DenialAboveCeiling, DenialByPolicy, DenialHookRejected, DenialExposed,
 	}
 }
 

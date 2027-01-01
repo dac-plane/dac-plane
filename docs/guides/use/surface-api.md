@@ -188,7 +188,11 @@ On Codex, such an action is declined until the proposal contract can show it, an
 An approval needs a proposal: `approve_once` or `approve_standing` on a runtime approval without a stored proposal
 that matches its `action_digest` is refused with `409` and `decision_not_allowed`, from any runtime. `deny` is always
 available. While a deployment has not run the migration that stores proposals, approvals are decided as before.
-Connector proposals use their separate `/attention/{attention}/connector-call` route.
+Connector proposals use their separate `/attention/{attention}/connector-call` route. When an
+[exposure rule](connectors.md#exposure-rules) asked for the approval, the proposal has `exposure_reasons`: one entry
+for each connector result (`level` `observed`, with `connection_id`, `tool` and `operation_id`) and each channel
+(`level` `unknown`, with `channel`) that matched the rule. Show them to the responder. Over A2A the same list is
+`exposureReasons` in the approval's data part.
 
 ## Connections and grants
 

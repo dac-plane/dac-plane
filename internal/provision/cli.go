@@ -34,10 +34,11 @@ operations:
   unbind-adapter -issuer URL -subject SUB
   qualify-harness -tenant TENANT -provider ID -mode live|shadow
                  seed a registered runtime's first harness qualification
-  set-policy     -tenant TENANT -settings JSON -ceiling JSON [-denies JSON]
+  set-policy     -tenant TENANT -settings JSON -ceiling JSON [-denies JSON] [-exposure JSON]
                  replace a tenant's authority policy; settings and ceiling map
                  action classes to never, ask or always, denies is a list of
-                 {"action": CLASS, "target": TARGET}
+                 {"action": CLASS, "target": TARGET}; exposure holds rules on
+                 what an attempt has been exposed to (ADR-0036)
   set-sealing    -tenant TENANT -sealing off|best_effort|required
                  seal the tenant's connector approvals with RFC 3161 timestamps;
                  leaves the authority policy and grants already issued as they are
@@ -91,7 +92,7 @@ func parse(args []string) (operation, error) {
 	flags := flag.NewFlagSet("provision "+args[0], flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	var tenantText, principalText, providerText, storeText, idText, kind, role, issuer, subject, mode string
-	var settingsText, ceilingText, deniesText, providerName, sealing string
+	var settingsText, ceilingText, deniesText, exposureText, providerName, sealing string
 	flags.StringVar(&tenantText, "tenant", "", "tenant identifier")
 	flags.StringVar(&principalText, "principal", "", "principal identifier")
 	flags.StringVar(&idText, "id", "", "identifier for the record to create")
@@ -106,6 +107,7 @@ func parse(args []string) (operation, error) {
 	flags.StringVar(&settingsText, "settings", "", "policy settings as a JSON object")
 	flags.StringVar(&ceilingText, "ceiling", "", "policy ceiling as a JSON object")
 	flags.StringVar(&deniesText, "denies", "", "policy deny rules as a JSON array")
+	flags.StringVar(&exposureText, "exposure", "", "policy exposure rules as a JSON object")
 	flags.StringVar(&sealing, "sealing", "", "sealing mode: off, best_effort or required")
 	if err := flags.Parse(args[1:]); err != nil {
 		return nil, fmt.Errorf("%w: %v", errUsage, err)
@@ -291,7 +293,7 @@ func parse(args []string) (operation, error) {
 			return map[string]string{"tenant_id": tenant.String(), "provider_id": provider.String(), "mode": string(harness.Mode)}, err
 		}, nil
 	case "set-policy":
-		if err := need([]string{"tenant", "settings", "ceiling"}, "denies"); err != nil {
+		if err := need([]string{"tenant", "settings", "ceiling"}, "denies", "exposure"); err != nil {
 			return nil, err
 		}
 		tenant, err := requiredID[ids.Tenant]("tenant", tenantText)
@@ -300,6 +302,7 @@ func parse(args []string) (operation, error) {
 		}
 		var settings, ceiling map[identity.ActionClass]identity.Permission
 		var denies []identity.DenyPolicy
+		var exposure identity.ExposureRules
 		if err := decodeStrict("settings", settingsText, &settings); err != nil {
 			return nil, err
 		}
@@ -311,11 +314,16 @@ func parse(args []string) (operation, error) {
 				return nil, err
 			}
 		}
-		if err := validatePolicy(tenant, settings, ceiling, denies); err != nil {
+		if set["exposure"] {
+			if err := decodeStrict("exposure", exposureText, &exposure); err != nil {
+				return nil, err
+			}
+		}
+		if err := validatePolicy(tenant, settings, ceiling, denies, exposure); err != nil {
 			return nil, fmt.Errorf("%w: %v", errUsage, err)
 		}
 		return func(ctx context.Context, p *Provisioner) (map[string]string, error) {
-			policy, err := p.SetPolicy(ctx, tenant, settings, ceiling, denies)
+			policy, err := p.SetPolicy(ctx, tenant, settings, ceiling, denies, exposure)
 			return map[string]string{"tenant_id": tenant.String(), "generation": strconv.FormatUint(policy.Generation, 10)}, err
 		}, nil
 	case "set-sealing":

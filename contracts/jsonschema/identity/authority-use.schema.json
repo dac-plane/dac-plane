@@ -25,7 +25,7 @@
       "enum": [
         "no_grant", "cross_tenant", "wrong_attempt", "wrong_audience", "wrong_action",
         "wrong_operation", "input_mismatch", "scope_mismatch", "revoked", "retired",
-        "not_yet_valid", "expired", "stale_generation", "above_ceiling", "denied_by_policy", "hook_rejected"
+        "not_yet_valid", "expired", "stale_generation", "above_ceiling", "denied_by_policy", "hook_rejected", "exposed"
       ]
     },
     "policy_generation": { "$ref": "common.schema.json#/$defs/generation" },

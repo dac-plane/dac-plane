@@ -371,7 +371,7 @@ func TestProvisionSetPolicyAdvancesTheGenerationOnce(t *testing.T) {
 	}
 	ask := map[identity.ActionClass]identity.Permission{"process.exec": identity.PermissionAsk, "fs.write": identity.PermissionAsk}
 	denies := []identity.DenyPolicy{{Action: "fs.write", Target: "/etc"}}
-	policy, err := p.SetPolicy(ctx, tenant, ask, ask, denies)
+	policy, err := p.SetPolicy(ctx, tenant, ask, ask, denies, identity.ExposureRules{})
 	if err != nil || policy.Generation != 2 {
 		t.Fatalf("SetPolicy() = %+v, %v; want generation 2", policy, err)
 	}
@@ -379,23 +379,33 @@ func TestProvisionSetPolicyAdvancesTheGenerationOnce(t *testing.T) {
 	if err != nil || stored.Generation != 2 || stored.Effective("process.exec") != identity.PermissionAsk || !slices.Equal(stored.Denies, denies) {
 		t.Fatalf("GetPolicy() = %+v, %v", stored, err)
 	}
-	if again, err := p.SetPolicy(ctx, tenant, ask, ask, denies); err != nil || again.Generation != 2 {
+	if again, err := p.SetPolicy(ctx, tenant, ask, ask, denies, identity.ExposureRules{}); err != nil || again.Generation != 2 {
 		t.Fatalf("repeated SetPolicy() = %+v, %v; want generation 2 unchanged", again, err)
 	}
 	if got := changes(t, ctx, pool, tenant); !slices.Equal(got, []string{"create_tenant", "set_policy"}) {
 		t.Fatalf("changes after a repeat = %v", got)
 	}
-	cleared, err := p.SetPolicy(ctx, tenant, nil, nil, nil)
-	if err != nil || cleared.Generation != 3 || cleared.Effective("process.exec") != identity.PermissionNever || len(cleared.Denies) != 0 {
+	rules := identity.ExposureRules{
+		Actions: map[identity.ActionClass]identity.ExposureRule{"connector.send_mail": {OnObserved: identity.ExposureAsk}},
+		Reads:   []identity.ActionClass{"connector.get_issue"},
+	}
+	for range 2 {
+		ruled, err := p.SetPolicy(ctx, tenant, ask, ask, denies, rules)
+		if err != nil || ruled.Generation != 3 || !ruled.Exposure.Equal(rules) {
+			t.Fatalf("SetPolicy() with exposure rules = %+v, %v; want generation 3 once", ruled, err)
+		}
+	}
+	cleared, err := p.SetPolicy(ctx, tenant, nil, nil, nil, identity.ExposureRules{})
+	if err != nil || cleared.Generation != 4 || !cleared.Exposure.IsZero() || cleared.Effective("process.exec") != identity.PermissionNever || len(cleared.Denies) != 0 {
 		t.Fatalf("clearing SetPolicy() = %+v, %v", cleared, err)
 	}
-	if got := changes(t, ctx, pool, tenant); !slices.Equal(got, []string{"create_tenant", "set_policy", "set_policy"}) {
+	if got := changes(t, ctx, pool, tenant); !slices.Equal(got, []string{"create_tenant", "set_policy", "set_policy", "set_policy"}) {
 		t.Fatalf("changes = %v", got)
 	}
-	if _, err := p.SetPolicy(ctx, mustID[ids.Tenant](t), ask, ask, nil); !errors.Is(err, store.ErrNotFound) {
+	if _, err := p.SetPolicy(ctx, mustID[ids.Tenant](t), ask, ask, nil, identity.ExposureRules{}); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("SetPolicy(unknown tenant) error = %v, want ErrNotFound", err)
 	}
-	if _, err := p.SetPolicy(ctx, tenant, map[identity.ActionClass]identity.Permission{"fs.write": "sometimes"}, ask, nil); !errors.Is(err, identity.ErrInvalid) {
+	if _, err := p.SetPolicy(ctx, tenant, map[identity.ActionClass]identity.Permission{"fs.write": "sometimes"}, ask, nil, identity.ExposureRules{}); !errors.Is(err, identity.ErrInvalid) {
 		t.Fatalf("SetPolicy(unknown permission) error = %v, want ErrInvalid", err)
 	}
 }
@@ -412,7 +422,7 @@ func TestProvisionSetPolicyRefusesAStaleGeneration(t *testing.T) {
 		}
 	})
 	ask := map[identity.ActionClass]identity.Permission{"process.exec": identity.PermissionAsk}
-	if _, err := p.SetPolicy(ctx, tenant, ask, ask, nil); !errors.Is(err, provision.ErrConflict) {
+	if _, err := p.SetPolicy(ctx, tenant, ask, ask, nil, identity.ExposureRules{}); !errors.Is(err, provision.ErrConflict) {
 		t.Fatalf("SetPolicy() under a concurrent change error = %v, want ErrConflict", err)
 	}
 	stored, err := store.GetPolicy(ctx, pool, tenant)

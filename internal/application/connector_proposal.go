@@ -16,6 +16,9 @@ import (
 type ConnectorProposal struct {
 	Attention lifecycle.AttentionRequest
 	Call      store.ConnectorCall
+	// Reasons are what made an exposure rule ask for this approval. There are
+	// none when no such rule asked.
+	Reasons []ExposureReason
 }
 
 // GetConnectorProposal restricts raw arguments to the task owner. Tenant-wide
@@ -41,7 +44,11 @@ func GetConnectorProposal(ctx context.Context, pool *pgxpool.Pool, actor identit
 		if attention.Kind != lifecycle.AttentionActionApproval || call.Task != task.ID || call.Attempt != attention.Attempt || call.Provider != attention.Provider || call.InputDigest != attention.ActionDigest || contracts.ConnectionScope(call.Connection) != attention.Scope {
 			return ErrNotFound
 		}
-		proposal = ConnectorProposal{Attention: attention, Call: call}
+		reasons, err := exposureReasons(ctx, r.uow, call)
+		if err != nil {
+			return err
+		}
+		proposal = ConnectorProposal{Attention: attention, Call: call, Reasons: reasons}
 		return nil
 	})
 	return proposal, err

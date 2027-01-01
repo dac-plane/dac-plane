@@ -16,6 +16,24 @@ the `pilot` function from [step 5](../deploy/index.md#5-deploy).
 Logs are JSON on standard output and stay in Docker's log driver; collect them with the host's log tooling. There is
 no metrics endpoint in v0.1.0.
 
+### Count the approvals an exposure rule would add { #exposure-monitoring }
+
+Every connector decision records what each [exposure rule](../use/connectors.md#exposure-rules) would have made of it,
+whether or not the tenant enforces one. Count the calls that run without asking today and would need an approval:
+
+```sh
+pilot exec -T postgres psql -U dac_migrate -d dac -v tenant=TENANT <<'SQL'
+select action, count(*) as calls,
+       count(*) filter (where exposure_decision->'on_observed'->>'if_ask' = 'ask') as ask_on_observed,
+       count(*) filter (where exposure_decision->'on_unknown'->>'if_ask' = 'ask') as ask_on_unknown
+from authority_use
+where tenant_id = :'tenant' and exposure_decision->>'without' = 'always'
+group by action order by action;
+SQL
+```
+
+Counting starts when the database reaches schema 27.
+
 ## 9. Back up and restore
 
 A backup is the two databases and three volumes, taken together: the artifact store's objects and the state of the
@@ -101,6 +119,8 @@ rollback is safe only while the schema is inside the older release's range; chec
 prompt to delete data. From schema 26, every attempt records its
 [exposure](../use/connectors.md#attempt-exposure) when it starts or, if it started before that migration, at its next
 connector decision, connector result or harness migration. Once any attempt has, the schema does not go back below 26.
+From schema 27, each connector decision records how the exposure rules came out. Once one has, or once a tenant has a
+rule, the schema does not go back below 27.
 
 Version-to-version safety is proven in CI by `just test-operations-upgrade`, which upgrades a deployment of the last
 published release, v0.2.0, to the current tree on every pull request. The upgrade from v0.1.0 to v0.2.0 was proven the
