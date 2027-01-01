@@ -2,6 +2,7 @@ package postgres
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"time"
 
@@ -19,6 +20,17 @@ const exposureSchemaVersion = 26
 func ExposureSchemaAvailable(ctx context.Context, q Querier) (bool, error) {
 	version, err := SchemaVersion(ctx, q)
 	return version >= exposureSchemaVersion, err
+}
+
+// exposureRulesSchemaVersion is the first schema with exposure rules in the
+// tenant policy. Before it no tenant can have a rule, and decisions record
+// only the exposure sequence they read.
+const exposureRulesSchemaVersion = 27
+
+// ExposureRulesAvailable reports whether the database stores exposure rules.
+func ExposureRulesAvailable(ctx context.Context, q Querier) (bool, error) {
+	version, err := SchemaVersion(ctx, q)
+	return version >= exposureRulesSchemaVersion, err
 }
 
 // ExposureLevel separates what dac-plane holds evidence of from what it
@@ -47,14 +59,14 @@ const (
 type ExposureChannelName string
 
 const (
-	ChannelSandboxReads       ExposureChannelName = "sandbox_reads"
-	ChannelHostedModelTools   ExposureChannelName = "hosted_model_tools"
-	ChannelLocalExecution     ExposureChannelName = "local_execution"
-	ChannelHostEgress         ExposureChannelName = "host_egress"
-	ChannelEnvironmentNetwork ExposureChannelName = "environment_network"
+	ChannelSandboxReads       = ExposureChannelName(identity.ChannelSandboxReads)
+	ChannelHostedModelTools   = ExposureChannelName(identity.ChannelHostedModelTools)
+	ChannelLocalExecution     = ExposureChannelName(identity.ChannelLocalExecution)
+	ChannelHostEgress         = ExposureChannelName(identity.ChannelHostEgress)
+	ChannelEnvironmentNetwork = ExposureChannelName(identity.ChannelEnvironmentNetwork)
 	// ChannelBeforeRecording marks an attempt that started before recording
 	// began, so what it received in that window never counts as absent.
-	ChannelBeforeRecording ExposureChannelName = "before_recording"
+	ChannelBeforeRecording = ExposureChannelName(identity.ChannelBeforeRecording)
 )
 
 func (c ExposureChannelName) valid() bool {
@@ -217,4 +229,106 @@ func ListExposure(ctx context.Context, q Querier, tenant ids.TenantID, attempt i
 		out = append(out, e)
 	}
 	return out, rows.Err()
+}
+
+// ExposureOrigin is a source behind an attempt's exposure. Recovery context is
+// followed to the entry it carries, so an origin is a connector result, a
+// brief or a channel.
+type ExposureOrigin struct {
+	Level      ExposureLevel
+	Kind       ExposureKind
+	Channel    ExposureChannelName
+	Connection ids.ConnectionID
+	Tool       string
+	Operation  ids.OperationID
+}
+
+// ListExposureOrigins returns the origin of each of the attempt's exposure
+// rows numbered up to upTo, in sequence order.
+func ListExposureOrigins(ctx context.Context, q Querier, tenant ids.TenantID, attempt ids.AttemptID, upTo uint64) ([]ExposureOrigin, error) {
+	rows, err := q.Query(ctx, `
+		with recursive origin as (
+			select seq, level, kind, channel, connection_id, tool, operation_id, source_attempt_id, source_seq
+			from attempt_exposure where tenant_id = $1 and attempt_id = $2 and seq <= $3
+			union all
+			select o.seq, o.level, e.kind, e.channel, e.connection_id, e.tool, e.operation_id, e.source_attempt_id, e.source_seq
+			from origin o join attempt_exposure e
+				on e.tenant_id = $1 and e.attempt_id = o.source_attempt_id and e.seq = o.source_seq
+		)
+		select level, kind, coalesce(channel, ''), coalesce(connection_id::text, ''), coalesce(tool, ''), coalesce(operation_id::text, '')
+		from origin where kind <> 'recovery_context' order by seq`,
+		tenant.String(), attempt.String(), int64(upTo))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []ExposureOrigin
+	for rows.Next() {
+		var o ExposureOrigin
+		var connection, operation string
+		if err := rows.Scan(&o.Level, &o.Kind, &o.Channel, &connection, &o.Tool, &operation); err != nil {
+			return nil, err
+		}
+		if connection != "" {
+			if o.Connection, err = parseID[ids.Connection](`attempt_exposure.connection_id`, connection); err != nil {
+				return nil, err
+			}
+		}
+		if operation != "" {
+			if o.Operation, err = parseID[ids.Operation](`attempt_exposure.operation_id`, operation); err != nil {
+				return nil, err
+			}
+		}
+		out = append(out, o)
+	}
+	return out, rows.Err()
+}
+
+// DecisionExposure is what a connector decision records of the attempt's
+// exposure: the last sequence number it read, and how the tenant's rules came
+// out. Seq is zero before the exposure schema and Rules nil before the rules
+// schema, and each then leaves its column out (ADR-0011).
+type DecisionExposure struct {
+	Seq   uint64
+	Rules *identity.ExposureDecision
+}
+
+// extend adds the recorded columns to an insert's column list, its values
+// and its arguments.
+func (d DecisionExposure) extend(args []any) (columns, values string, out []any, err error) {
+	if d.Seq != 0 {
+		args = append(args, int64(d.Seq))
+		columns, values = ", exposure_seq", fmt.Sprintf(", $%d", len(args))
+	}
+	if d.Rules != nil {
+		raw, err := json.Marshal(d.Rules)
+		if err != nil {
+			return "", "", nil, err
+		}
+		args = append(args, string(raw))
+		columns, values = columns+", exposure_decision", values+fmt.Sprintf(", $%d::jsonb", len(args))
+	}
+	return columns, values, args, nil
+}
+
+// GetCallExposure returns what the decision that opened a connector call
+// recorded of the attempt's exposure. It is empty before the rules schema.
+func GetCallExposure(ctx context.Context, q Querier, tenant ids.TenantID, operation ids.OperationID) (DecisionExposure, error) {
+	available, err := ExposureRulesAvailable(ctx, q)
+	if err != nil || !available {
+		return DecisionExposure{}, err
+	}
+	var seq int64
+	var rules *string
+	err = q.QueryRow(ctx, `select coalesce(exposure_seq, 0), exposure_decision::text from connector_call where tenant_id = $1 and operation_id = $2`,
+		tenant.String(), operation.String()).Scan(&seq, &rules)
+	if isNoRows(err) {
+		return DecisionExposure{}, ErrNotFound
+	}
+	if err != nil {
+		return DecisionExposure{}, err
+	}
+	out := DecisionExposure{Seq: uint64(seq)}
+	err = unmarshalPolicyPart(`connector_call.exposure_decision`, rules, &out.Rules)
+	return out, err
 }

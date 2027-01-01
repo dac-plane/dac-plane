@@ -51,6 +51,7 @@ type CallOption func(*callOptions)
 
 type callOptions struct {
 	sealAnchors rfc3161.Anchors
+	tools       *toolDeclarations
 }
 
 // WithSealAnchors names the roots an approval's seal must chain to before the
@@ -58,6 +59,16 @@ type callOptions struct {
 // tenant that requires sealing has its approved calls refused.
 func WithSealAnchors(anchors rfc3161.Anchors) CallOption {
 	return func(o *callOptions) { o.sealAnchors = anchors }
+}
+
+// WithConnectors names the connectors to ask whether a tool is read_only, for
+// a tenant that lists its action class as a read (ADR-0036). Without them, no
+// call counts as a read. The option remembers each answer, so a waiting call
+// that is tried again does not ask again: make one for each gateway request,
+// and do not share it between goroutines.
+func WithConnectors(ports ConnectorPorts) CallOption {
+	tools := &toolDeclarations{ports: ports, readOnly: map[declaredTool]bool{}}
+	return func(o *callOptions) { o.tools = tools }
 }
 
 // checkApprovalSeal decides, in the call's transaction and before the grant is

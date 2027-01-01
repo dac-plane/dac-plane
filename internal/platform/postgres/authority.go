@@ -102,16 +102,18 @@ func GetPrincipal(ctx context.Context, q Querier, tenant ids.TenantID, id ids.Pr
 	return principal, nil
 }
 
-// GetPolicy loads a tenant's authority policy.
+// GetPolicy loads a tenant's authority policy. The exposure rules are read
+// through the row's JSON form, so a schema without them reads as having none
+// (ADR-0011).
 func GetPolicy(ctx context.Context, q Querier, tenant ids.TenantID) (identity.Policy, error) {
 	var policy identity.Policy
 	var generation int64
-	var settingsText, ceilingText, deniesText *string
+	var settingsText, ceilingText, deniesText, exposureText *string
 	err := q.QueryRow(ctx, `
-		select generation, settings::text, ceiling::text, denies::text
+		select generation, settings::text, ceiling::text, denies::text, to_jsonb(policy)->>'exposure'
 		from policy where tenant_id = $1`,
 		tenant.String(),
-	).Scan(&generation, &settingsText, &ceilingText, &deniesText)
+	).Scan(&generation, &settingsText, &ceilingText, &deniesText, &exposureText)
 	if err != nil {
 		if isNoRows(err) {
 			return identity.Policy{}, ErrNotFound
@@ -127,6 +129,9 @@ func GetPolicy(ctx context.Context, q Querier, tenant ids.TenantID) (identity.Po
 		return identity.Policy{}, err
 	}
 	if err := unmarshalPolicyPart(`policy.denies`, deniesText, &policy.Denies); err != nil {
+		return identity.Policy{}, err
+	}
+	if err := unmarshalPolicyPart(`policy.exposure`, exposureText, &policy.Exposure); err != nil {
 		return identity.Policy{}, err
 	}
 	if err := policy.Validate(); err != nil {
@@ -181,6 +186,10 @@ func marshalPolicyPart(value any) (*string, error) {
 		if len(v) == 0 {
 			return nil, nil
 		}
+	case identity.ExposureRules:
+		if v.IsZero() {
+			return nil, nil
+		}
 	}
 	raw, err := json.Marshal(value)
 	if err != nil {
@@ -202,6 +211,7 @@ type PolicyUpdate struct {
 	Settings           map[identity.ActionClass]identity.Permission
 	Ceiling            map[identity.ActionClass]identity.Permission
 	Denies             []identity.DenyPolicy
+	Exposure           identity.ExposureRules
 	At                 time.Time
 }
 
@@ -220,10 +230,26 @@ func UpdatePolicyGeneration(ctx context.Context, u *UnitOfWork, update PolicyUpd
 	if err != nil {
 		return identity.Policy{}, err
 	}
+	exposureJSON, err := marshalPolicyPart(update.Exposure)
+	if err != nil {
+		return identity.Policy{}, err
+	}
+	available, err := ExposureRulesAvailable(ctx, u)
+	if err != nil {
+		return identity.Policy{}, err
+	}
+	if !available && exposureJSON != nil {
+		return identity.Policy{}, ErrSchemaUnavailable
+	}
+	exposure := ""
+	args := []any{update.Tenant.String(), int64(update.NextGeneration), settingsJSON, ceilingJSON, deniesJSON, update.At, int64(update.ExpectedGeneration)}
+	if available {
+		exposure = ", exposure = $8::jsonb"
+		args = append(args, exposureJSON)
+	}
 	if err := execVersionedUpdate(ctx, u, `
-		update policy set generation = $2, settings = $3::jsonb, ceiling = $4::jsonb, denies = $5::jsonb, updated_at = $6
-		where tenant_id = $1 and generation = $7`,
-		update.Tenant.String(), int64(update.NextGeneration), settingsJSON, ceilingJSON, deniesJSON, update.At, int64(update.ExpectedGeneration),
+		update policy set generation = $2, settings = $3::jsonb, ceiling = $4::jsonb, denies = $5::jsonb, updated_at = $6`+exposure+`
+		where tenant_id = $1 and generation = $7`, args...,
 	); err != nil {
 		return identity.Policy{}, err
 	}
@@ -401,13 +427,12 @@ func GetGrantForUpdate(ctx context.Context, u *UnitOfWork, tenant ids.TenantID, 
 // InsertUse persists one authorization decision. Uses are immutable evidence;
 // a primary-key conflict compares the stored row for replay.
 func InsertUse(ctx context.Context, u *UnitOfWork, use identity.AuthorityUse) (identity.AuthorityUse, bool, error) {
-	return insertUse(ctx, u, use, 0)
+	return insertUse(ctx, u, use, DecisionExposure{})
 }
 
-// insertUse records a use and, when exposure is not zero, the exposure
-// sequence number the decision read (ADR-0036). Zero leaves the column out,
-// so a schema without it is served unchanged (ADR-0011).
-func insertUse(ctx context.Context, u *UnitOfWork, use identity.AuthorityUse, exposure uint64) (identity.AuthorityUse, bool, error) {
+// insertUse records a use and what the decision read of the attempt's
+// exposure (ADR-0036).
+func insertUse(ctx context.Context, u *UnitOfWork, use identity.AuthorityUse, exposure DecisionExposure) (identity.AuthorityUse, bool, error) {
 	if err := use.Validate(); err != nil {
 		return identity.AuthorityUse{}, false, err
 	}
@@ -415,14 +440,12 @@ func insertUse(ctx context.Context, u *UnitOfWork, use identity.AuthorityUse, ex
 	if err != nil {
 		return use, false, err
 	}
-	columns, values := "", ""
-	args := []any{use.Tenant.String(), use.Operation.String(), use.Attempt.String(), use.Provider.String(),
+	columns, values, args, err := exposure.extend([]any{use.Tenant.String(), use.Operation.String(), use.Attempt.String(), use.Provider.String(),
 		string(use.Action), string(use.InputDigest), uuidOrNil(use.Grant), textOrNil(string(use.Source)),
 		uuidOrNil(use.GrantedBy), string(use.Outcome), textOrNil(string(use.Reason)),
-		int64(use.PolicyGeneration), use.DecidedAt, string(scope), uuidOrNil(use.Decision)}
-	if exposure != 0 {
-		columns, values = ", exposure_seq", ", $16"
-		args = append(args, int64(exposure))
+		int64(use.PolicyGeneration), use.DecidedAt, string(scope), uuidOrNil(use.Decision)})
+	if err != nil {
+		return identity.AuthorityUse{}, false, err
 	}
 	inserted, err := insertReturning(ctx, u, `
 		insert into authority_use (tenant_id, operation_id, attempt_id, provider_id, action, input_digest, grant_id, source, granted_by, outcome, reason, policy_generation, decided_at, scope, decision_id`+columns+`)

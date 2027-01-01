@@ -30,6 +30,10 @@ func validRecords(t *testing.T) map[string]struct {
 } {
 	f := newFixture(t)
 	f.policy.Denies = []DenyPolicy{{Action: "message.send", Target: "bob@example.com"}}
+	f.policy.Exposure = ExposureRules{
+		Actions: map[ActionClass]ExposureRule{"message.send": {OnObserved: ExposureAsk, OnUnknown: ExposureDeny, UnknownChannels: ExposureChannels()}},
+		Reads:   []ActionClass{"message.read"},
+	}
 	allowed, retired, err := Authorize(f.request, &f.allowOnce, f.policy, testNow)
 	if err != nil || retired == nil {
 		t.Fatalf("Authorize() = %v, %v", retired, err)
@@ -110,6 +114,39 @@ func TestSchemaAndGoRejectTheSameInvalidDocuments(t *testing.T) {
 		{"policy zero generation", "policy", func(d map[string]any) { d["generation"] = 0 }},
 		{"policy unknown permission", "policy", func(d map[string]any) { d["ceiling"] = map[string]any{"message.send": "sometimes"} }},
 		{"policy malformed settings action", "policy", func(d map[string]any) { d["settings"] = map[string]any{"Msg": "ask"} }},
+		{"policy exposure unknown mode", "policy", func(d map[string]any) {
+			d["exposure"] = map[string]any{"actions": map[string]any{"message.send": map[string]any{"on_observed": "always"}}}
+		}},
+		{"policy exposure empty filter", "policy", func(d map[string]any) {
+			d["exposure"] = map[string]any{"actions": map[string]any{"message.send": map[string]any{"unknown_channels": []any{}}}}
+		}},
+		{"policy exposure null", "policy", func(d map[string]any) { d["exposure"] = nil }},
+		{"policy exposure null actions", "policy", func(d map[string]any) { d["exposure"] = map[string]any{"actions": nil} }},
+		{"policy exposure null reads", "policy", func(d map[string]any) { d["exposure"] = map[string]any{"reads": nil} }},
+		{"policy exposure null rule", "policy", func(d map[string]any) {
+			d["exposure"] = map[string]any{"actions": map[string]any{"message.send": nil}}
+		}},
+		{"policy exposure empty mode", "policy", func(d map[string]any) {
+			d["exposure"] = map[string]any{"actions": map[string]any{"message.send": map[string]any{"on_observed": ""}}}
+		}},
+		{"policy exposure null mode", "policy", func(d map[string]any) {
+			d["exposure"] = map[string]any{"actions": map[string]any{"message.send": map[string]any{"on_unknown": nil}}}
+		}},
+		{"policy exposure null filter", "policy", func(d map[string]any) {
+			d["exposure"] = map[string]any{"actions": map[string]any{"message.send": map[string]any{"unknown_channels": nil}}}
+		}},
+		{"policy exposure unknown rule field", "policy", func(d map[string]any) {
+			d["exposure"] = map[string]any{"actions": map[string]any{"message.send": map[string]any{"on_seen": "ask"}}}
+		}},
+		{"policy exposure unlistable channel", "policy", func(d map[string]any) {
+			d["exposure"] = map[string]any{"actions": map[string]any{"message.send": map[string]any{"unknown_channels": []any{"before_recording"}}}}
+		}},
+		{"policy exposure repeated read", "policy", func(d map[string]any) {
+			d["exposure"] = map[string]any{"reads": []any{"message.read", "message.read"}}
+		}},
+		{"policy exposure unknown field", "policy", func(d map[string]any) {
+			d["exposure"] = map[string]any{"trusted_sources": []any{}}
+		}},
 		{"policy deny without target", "policy", func(d map[string]any) {
 			d["denies"] = []any{map[string]any{"action": "message.send"}}
 		}},

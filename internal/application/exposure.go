@@ -2,11 +2,15 @@ package application
 
 import (
 	"context"
+	"slices"
 	"time"
 
 	"github.com/dac-plane/dac-plane/internal/contracts"
+	"github.com/dac-plane/dac-plane/internal/identity"
 	"github.com/dac-plane/dac-plane/internal/ids"
+	"github.com/dac-plane/dac-plane/internal/lifecycle"
 	store "github.com/dac-plane/dac-plane/internal/platform/postgres"
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 // startChannels are the channels into every attempt that dac-plane cannot
@@ -58,16 +62,145 @@ func ensureExposure(ctx context.Context, u *store.UnitOfWork, tenant ids.TenantI
 	return store.AppendExposure(ctx, u, tenant, attempt, at, entries...)
 }
 
-// readExposure returns the exposure sequence number a connector decision on
-// the attempt reads, or zero before the exposure schema. Reading changes no
-// decision. The caller holds the attempt's row lock, so no row numbered at or
-// below the result can commit later.
-func readExposure(ctx context.Context, u *store.UnitOfWork, tenant ids.TenantID, attempt ids.AttemptID, at time.Time) (uint64, error) {
+// exposureView is what one connector decision reads of its attempt's
+// exposure. seq is zero before the exposure schema, and rules false before the
+// rules schema, when no tenant can have a rule (ADR-0011).
+type exposureView struct {
+	seq     uint64
+	rules   bool
+	reading identity.ExposureReading
+}
+
+// readExposure returns what a connector decision on the attempt reads. The
+// caller holds the attempt's row lock, so no row numbered at or below the
+// view's sequence number can commit later.
+func readExposure(ctx context.Context, u *store.UnitOfWork, tenant ids.TenantID, attempt ids.AttemptID, at time.Time) (exposureView, error) {
+	var view exposureView
 	available, err := store.ExposureSchemaAvailable(ctx, u)
 	if err != nil || !available {
-		return 0, err
+		return view, err
 	}
-	return ensureExposure(ctx, u, tenant, attempt, at)
+	if view.seq, err = ensureExposure(ctx, u, tenant, attempt, at); err != nil {
+		return view, err
+	}
+	if view.rules, err = store.ExposureRulesAvailable(ctx, u); err != nil || !view.rules {
+		return view, err
+	}
+	origins, err := store.ListExposureOrigins(ctx, u, tenant, attempt, view.seq)
+	if err != nil {
+		return view, err
+	}
+	for _, o := range origins {
+		if o.Level == store.ExposureObserved {
+			view.reading.Observed = true
+		} else {
+			view.reading.Unknown = append(view.reading.Unknown, unknownChannel(o))
+		}
+	}
+	return view, nil
+}
+
+// unknownChannel names an unknown origin as the tenant's rules do, where the
+// brief is a channel like the others.
+func unknownChannel(o store.ExposureOrigin) identity.ExposureChannel {
+	if o.Kind == store.ExposureBrief {
+		return identity.ChannelBrief
+	}
+	return identity.ExposureChannel(o.Channel)
+}
+
+// ExposureReason is one source behind an approval an exposure rule asked for:
+// an observed connector result, or a channel dac-plane cannot see. It carries
+// no result content.
+type ExposureReason struct {
+	Level      store.ExposureLevel
+	Channel    identity.ExposureChannel
+	Connection ids.ConnectionID
+	Tool       string
+	Operation  ids.OperationID
+}
+
+// exposureReasons returns each source that matched a rule which asked for the
+// call's approval, as the decision that opened the call read them. Rows are
+// append-only, so the reasons do not change while the approval waits.
+func exposureReasons(ctx context.Context, q store.Querier, call store.ConnectorCall) ([]ExposureReason, error) {
+	recorded, err := store.GetCallExposure(ctx, q, call.Tenant, call.Operation)
+	if err != nil || recorded.Rules == nil {
+		return nil, err
+	}
+	observed, unknown := recorded.Rules.OnObserved, recorded.Rules.OnUnknown
+	if !observed.Asks() && !unknown.Asks() {
+		return nil, nil
+	}
+	origins, err := store.ListExposureOrigins(ctx, q, call.Tenant, call.Attempt, recorded.Seq)
+	if err != nil {
+		return nil, err
+	}
+	var out []ExposureReason
+	seen := map[ExposureReason]bool{}
+	for _, o := range origins {
+		reason := ExposureReason{Level: o.Level, Connection: o.Connection, Tool: o.Tool, Operation: o.Operation}
+		matched := observed.Asks()
+		if o.Level == store.ExposureUnknown {
+			reason.Channel = unknownChannel(o)
+			matched = unknown.Asks() && unknown.MatchesChannel(reason.Channel)
+		}
+		// An attempt and the recovery context it received share channels.
+		if matched && !seen[reason] {
+			seen[reason] = true
+			out = append(out, reason)
+		}
+	}
+	return out, nil
+}
+
+// toolDeclarations asks connectors which tools they declare read_only, and
+// remembers what they said.
+type toolDeclarations struct {
+	ports    ConnectorPorts
+	readOnly map[declaredTool]bool
+}
+
+type declaredTool struct {
+	connection ids.ConnectionID
+	tool       string
+}
+
+// connectorToolReadOnly reports whether the connector declares tool read_only.
+// It is asked only when the tenant's policy lists the action class as a read,
+// since the flag alone exempts nothing, and only for a connection of the
+// task's owner. A connector that cannot answer has declared nothing, so the
+// call counts as effectful. It holds no lock while it waits for the connector.
+func connectorToolReadOnly(ctx context.Context, pool *pgxpool.Pool, tools *toolDeclarations, tenant ids.TenantID, attempt ids.AttemptID, connection ids.ConnectionID, tool string) (bool, error) {
+	if tools == nil {
+		return false, nil
+	}
+	policy, err := store.GetPolicy(ctx, pool, tenant)
+	if err != nil || !slices.Contains(policy.Exposure.Reads, lifecycle.ConnectorAction(tool)) {
+		return false, err
+	}
+	key := declaredTool{connection, tool}
+	if readOnly, asked := tools.readOnly[key]; asked {
+		return readOnly, nil
+	}
+	a, err := store.GetAttempt(ctx, pool, tenant, attempt)
+	if err != nil {
+		return false, err
+	}
+	task, err := store.GetTask(ctx, pool, tenant, a.Task)
+	if err != nil {
+		return false, err
+	}
+	c, err := store.GetConnection(ctx, pool, tenant, connection)
+	if err != nil || c.Owner != task.Owner || c.State != lifecycle.ConnectionActive {
+		return false, err
+	}
+	catalogue, err := connectorTools(ctx, tools.ports, c, time.Now().UTC())
+	if ctx.Err() != nil {
+		return false, ctx.Err()
+	}
+	tools.readOnly[key] = err == nil && slices.ContainsFunc(catalogue.Tools, func(t contracts.ConnectorTool) bool { return t.Name == tool && t.ReadOnly })
+	return tools.readOnly[key], nil
 }
 
 // CarryExposure records in target the exposure of the source attempt whose

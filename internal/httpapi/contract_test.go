@@ -256,6 +256,10 @@ func TestSurfaceSchemasAcceptGoResponses(t *testing.T) {
 		schema string
 		body   any
 	}{
+		"exposed proposal": {"connector-proposal.schema.json", ConnectorProposalBody{Attention: newID[ids.Attention](t), AttentionVersion: 1, Operation: newID[ids.Operation](t), Connection: connection.ID, Tool: "create_comment", Input: json.RawMessage(`{"number":7}`), InputDigest: identity.DigestOf([]byte(`{"number":7}`)), ExposureReasons: []ExposureReasonBody{
+			{Level: store.ExposureObserved, Connection: connection.ID, Tool: "get_issue", Operation: newID[ids.Operation](t)},
+			{Level: store.ExposureUnknown, Channel: identity.ChannelBeforeRecording},
+		}}},
 		"connector proposal":    {"connector-proposal.schema.json", ConnectorProposalBody{Attention: newID[ids.Attention](t), AttentionVersion: 1, Operation: newID[ids.Operation](t), Connection: connection.ID, Tool: "get_issue", Input: json.RawMessage(`{"number":7}`), InputDigest: identity.DigestOf([]byte(`{"number":7}`))}},
 		"action proposal":       {"action-proposal.schema.json", ActionProposalBody{Attention: attention, AttentionVersion: 1, Scope: identity.Scope{Class: identity.ScopeGlobal}, ActionDigest: identity.Digest(proposal.Digest()), Proposal: proposal}},
 		"task list":             {"task-list.schema.json", TaskListBody{Tasks: []lifecycle.Task{delegated}, NextCursor: formatTaskCursor(application.TaskCursor{CreatedAt: testNow, Task: delegated.ID})}},

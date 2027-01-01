@@ -76,7 +76,7 @@ func TestAttemptExposureIsNumberedAppendOnlyAndAnnounced(t *testing.T) {
 			t.Fatalf("AppendExposure() = %d, %v; want 2", seq, err)
 		}
 		// The decision that opened the call read up to row 2.
-		if err := store.InsertConnectorCall(ctx, uow, f.call, seq); err != nil {
+		if err := store.InsertConnectorCall(ctx, uow, f.call, store.DecisionExposure{Seq: seq}); err != nil {
 			t.Fatal(err)
 		}
 		seq, err = store.AppendExposure(ctx, uow, f.tenant, f.attempt.ID, f.at, store.Exposure{
@@ -164,7 +164,7 @@ func TestAttemptExposureColumnsRefuseWhatAKindForbids(t *testing.T) {
 	ctx, pool := setupTestDB(t)
 	f := seedExposure(t, ctx, pool, seedConnectorTenant(t, ctx, pool))
 	inTx(t, ctx, pool, func(uow *store.UnitOfWork) {
-		if err := store.InsertConnectorCall(ctx, uow, f.call, 0); err != nil {
+		if err := store.InsertConnectorCall(ctx, uow, f.call, store.DecisionExposure{}); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := store.AppendExposure(ctx, uow, f.tenant, f.attempt.ID, f.at, store.Exposure{
@@ -301,7 +301,7 @@ func TestAttemptExposureRefusesDowngrade(t *testing.T) {
 	if _, err := provider.DownTo(ctx, 25); err == nil || !strings.Contains(err.Error(), "cannot downgrade while attempt exposure exists") {
 		t.Fatalf("DownTo(25) with exposure error = %v, want the refusal", err)
 	}
-	if version, err := provider.GetDBVersion(ctx); err != nil || version != migrations.CurrentVersion {
-		t.Fatalf("refused downgrade left the schema at %d, %v", version, err)
+	if version, err := provider.GetDBVersion(ctx); err != nil || version != 26 {
+		t.Fatalf("refused downgrade left the schema at %d, %v; want 26", version, err)
 	}
 }

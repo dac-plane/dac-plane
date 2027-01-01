@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"mime"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -252,6 +253,7 @@ func (g *Gateway) call(ctx context.Context, tenant ids.TenantID, attempt ids.Att
 	defer poll.Stop()
 	notify := time.NewTicker(10 * time.Second)
 	defer notify.Stop()
+	calls := append(slices.Clone(g.calls), application.WithConnectors(g.ports))
 	var operation ids.OperationID
 	authorized := false
 	for {
@@ -274,9 +276,9 @@ func (g *Gateway) call(ctx context.Context, tenant ids.TenantID, attempt ids.Att
 			var call store.ConnectorCall
 			var err error
 			if operation.IsZero() {
-				call, err = application.CallConnector(ctx, g.pool, tenant, attempt, connection, tool, input, g.calls...)
+				call, err = application.CallConnector(ctx, g.pool, tenant, attempt, connection, tool, input, calls...)
 			} else {
-				call, err = application.ResumeConnectorCall(ctx, g.pool, tenant, attempt, operation, input, g.calls...)
+				call, err = application.ResumeConnectorCall(ctx, g.pool, tenant, attempt, operation, input, calls...)
 			}
 			if err == nil || errors.Is(err, application.ErrConnectorApprovalPending) {
 				operation = call.Operation

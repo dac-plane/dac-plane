@@ -24,6 +24,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -43,6 +44,7 @@ type serving struct {
 	client   *http.Client
 	logs     *bytes.Buffer
 	app      *Application
+	serve    func()
 	stop     context.CancelFunc
 	finished chan error
 	result   error
@@ -98,7 +100,11 @@ func (s *serving) start(t *testing.T) {
 	t.Helper()
 	ctx, stop := context.WithCancel(context.Background())
 	s.stop, s.finished = stop, make(chan error, 1)
-	go func() { s.finished <- s.app.Serve(ctx, s.cfg, WithIssuerClient(s.issuer.Client())) }()
+	s.serve = func() {
+		cfg := s.cfg
+		go func() { s.finished <- s.app.Serve(ctx, cfg, WithIssuerClient(s.issuer.Client())) }()
+	}
+	s.serve()
 	t.Cleanup(func() { _ = s.wait() })
 }
 
@@ -130,8 +136,24 @@ func (s *serving) get(t *testing.T, addr, path string, plain bool) (int, string)
 func (s *serving) waitReady(t *testing.T) {
 	t.Helper()
 	deadline := time.Now().Add(30 * time.Second)
-	code, body := 0, ""
+	code, body, portsTaken := 0, "", 0
 	for time.Now().Before(deadline) {
+		select {
+		case err := <-s.finished:
+			// Cleanup waits for a result, so keep this one until Serve runs again.
+			s.finished <- err
+			// freeAddr cannot reserve a port, so another process can take one
+			// before Serve listens on it. Any other early return is a failure.
+			if !errors.Is(err, syscall.EADDRINUSE) || portsTaken == 3 {
+				t.Fatalf("Serve() returned before it was ready: %v", err)
+			}
+			portsTaken++
+			s.cfg.SurfaceAddr, s.cfg.AdapterAddr, s.cfg.OpsAddr = freeAddr(t), freeAddr(t), freeAddr(t)
+			<-s.finished
+			s.serve()
+			continue
+		default:
+		}
 		if code, body = s.get(t, s.cfg.OpsAddr, "/readyz", true); code == http.StatusOK {
 			return
 		}

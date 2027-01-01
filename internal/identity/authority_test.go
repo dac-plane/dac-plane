@@ -207,9 +207,9 @@ func TestAuthorizeDenials(t *testing.T) {
 	}
 
 	for _, reason := range DenialReasons() {
-		if reason == DenialHookRejected {
+		if reason == DenialHookRejected || reason == DenialExposed {
 			continue
-		} // Covered by TestAuthorityHookDenial; not an authority predicate.
+		} // Not authority predicates: see TestAuthorityHookDenial and DecideExposure.
 		arrange, ok := cases[reason]
 		if !ok {
 			t.Errorf("no Authorize case for denial reason %s", reason)

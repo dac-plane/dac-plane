@@ -155,7 +155,7 @@ Later changes of mode go through migration passes, not provisioning.
 ### `set-policy`
 
 ```text
-dac-plane provision set-policy -tenant TENANT -settings JSON -ceiling JSON [-denies JSON]
+dac-plane provision set-policy -tenant TENANT -settings JSON -ceiling JSON [-denies JSON] [-exposure JSON]
 ```
 
 Replaces a tenant's authority policy. `-settings` holds the tenant's chosen permission for each action class and
@@ -164,10 +164,36 @@ permission that applies is the lower of the two, and an action class missing fro
 `-denies` is a JSON array of `{"action": CLASS, "target": TARGET}` rules that refuse that action on that target
 whatever the permissions say; without it the policy has none.
 
+`-exposure` holds rules on [what an attempt has been exposed to](../use/connectors.md#attempt-exposure). They apply to
+connector calls only, and can only keep or tighten what the rest of the policy and the grant allow. Without it the
+policy has none, so pass it again whenever you replace a policy that has rules. It is a JSON object with two optional
+fields:
+
+- `actions` maps an action class, `connector.` and the tool's name, to a rule:
+    - `on_observed` applies once the attempt has received any connector result.
+    - `on_unknown` applies to what dac-plane cannot see, which today is part of every attempt. `unknown_channels`
+      limits it to some of `brief`, `sandbox_reads`, `hosted_model_tools`, `local_execution`, `host_egress` and
+      `environment_network`. An attempt that started before exposure was recorded matches whatever the limit.
+    - Each is `monitor`, `ask` or `deny`. `monitor`, the default, changes nothing and records what the others would
+      have done. `ask` turns an `always` into an approval. `deny` refuses the call.
+- `reads` lists action classes you accept as reads. `on_unknown` skips a call only when its action class is listed here
+  and its connector declares the tool read-only. `on_observed` covers reads too, because a query can carry data out.
+
+Exposure rules need schema 27.
+
 ```sh
 dac-plane provision set-policy -tenant TENANT \
   -settings '{"process.exec":"ask","fs.write":"ask"}' \
   -ceiling '{"process.exec":"ask","fs.write":"ask"}'
+```
+
+To also ask before an agent comments on GitHub once it has read anything through a connector:
+
+```sh
+dac-plane provision set-policy -tenant TENANT \
+  -settings '{"process.exec":"ask","fs.write":"ask"}' \
+  -ceiling '{"process.exec":"ask","fs.write":"ask"}' \
+  -exposure '{"actions":{"connector.create_comment":{"on_observed":"ask"}}}'
 ```
 
 Each change advances the policy's generation, which the output reports, and authority granted under an earlier

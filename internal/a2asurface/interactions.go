@@ -31,6 +31,30 @@ type connectorProposal struct {
 	Tool             string          `json:"tool"`
 	Input            json.RawMessage `json:"input"`
 	InputDigest      string          `json:"input_digest"`
+	ExposureReasons  []struct {
+		Level      string `json:"level"`
+		Channel    string `json:"channel"`
+		Connection string `json:"connection_id"`
+		Tool       string `json:"tool"`
+		Operation  string `json:"operation_id"`
+	} `json:"exposure_reasons"`
+}
+
+// exposureReasons are the sources behind an approval a tenant exposure rule
+// asked for, in the field style of the A2A data parts.
+func (p connectorProposal) exposureReasons() []map[string]string {
+	var out []map[string]string
+	for _, r := range p.ExposureReasons {
+		reason := map[string]string{"level": r.Level}
+		if r.Channel != "" {
+			reason["channel"] = r.Channel
+		}
+		if r.Operation != "" {
+			reason["connectionId"], reason["tool"], reason["operationId"] = r.Connection, r.Tool, r.Operation
+		}
+		out = append(out, reason)
+	}
+	return out
 }
 
 func (h *handler) connectorProposal(ctx context.Context, e endpoint, a attentionRecord) (connectorProposal, bool) {
@@ -84,6 +108,10 @@ func (h *handler) interactiveTask(ctx context.Context, e endpoint, v taskView) a
 					data["inputDigest"] = connector.InputDigest
 					data["choices"] = []string{"approve_once", "deny"}
 					text = "Review the proposed connector action."
+					if reasons := connector.exposureReasons(); reasons != nil {
+						data["exposureReasons"] = reasons
+						text += " Your organization's policy asks for this approval because of content that may have reached the agent."
+					}
 				}
 			}
 			result.Status["message"] = actionMessage(v.Task.ID, result.ContextID, a.ID, text, data)

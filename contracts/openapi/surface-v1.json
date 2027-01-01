@@ -2261,7 +2261,7 @@
             "$ref": "#/components/responses/Problem500"
           }
         },
-        "description": "Only the task owner may read the exact canonical tool input and digest before deciding. Other actors, including tenant readers, receive 404. The ETag is the attention version for the decision."
+        "description": "Only the task owner may read the exact canonical tool input and digest before deciding. When a tenant exposure rule asked for the approval, exposure_reasons lists each source that matched it, without result content. Other actors, including tenant readers, receive 404. The ETag is the attention version for the decision."
       }
     },
     "/v1/tenants/{tenant}/attention/{attention}/question": {

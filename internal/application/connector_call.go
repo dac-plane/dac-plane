@@ -148,7 +148,8 @@ func ConnectorTools(ctx context.Context, pool *pgxpool.Pool, ports ConnectorPort
 // CallConnector authorizes or resumes one exact-input call. Pending calls use
 // their original operation and attention; completed calls can be invoked again.
 // All authorization predicates, the call ceiling and the dispatch intent commit
-// under policy, attempt, connection and grant locks in that order.
+// under policy, attempt, connection and grant locks in that order. The tenant's
+// exposure rules run last, and can only keep or lower the result (ADR-0036).
 func CallConnector(ctx context.Context, pool *pgxpool.Pool, tenant ids.TenantID, attempt ids.AttemptID, connection ids.ConnectionID, tool string, input json.RawMessage, opts ...CallOption) (store.ConnectorCall, error) {
 	return callConnector(ctx, pool, tenant, attempt, connection, tool, input, ids.OperationID{}, opts...)
 }
@@ -181,6 +182,13 @@ func callConnector(ctx context.Context, pool *pgxpool.Pool, tenant ids.TenantID,
 	if err := lifecycle.ValidateToolName(tool); err != nil {
 		return store.ConnectorCall{}, err
 	}
+	// A call already waiting keeps what was declared when it was opened.
+	readOnly := false
+	if bound.IsZero() {
+		if readOnly, err = connectorToolReadOnly(ctx, pool, options.tools, tenant, attempt, connection, tool); err != nil {
+			return store.ConnectorCall{}, err
+		}
+	}
 	u, err := store.Begin(ctx, pool)
 	if err != nil {
 		return store.ConnectorCall{}, err
@@ -202,11 +210,14 @@ func callConnector(ctx context.Context, pool *pgxpool.Pool, tenant ids.TenantID,
 		return store.ConnectorCall{}, err
 	}
 	// Every decision below records the exposure sequence it read, under the
-	// attempt lock held since above (ADR-0036). Reading changes no decision.
-	exposure, err := readExposure(ctx, u, tenant, attempt, time.Now().UTC().Truncate(time.Microsecond))
+	// attempt lock held since above, and how the exposure rules came out
+	// (ADR-0036).
+	view, err := readExposure(ctx, u, tenant, attempt, time.Now().UTC().Truncate(time.Microsecond))
 	if err != nil {
 		return store.ConnectorCall{}, err
 	}
+	view.reading.ReadOnly = readOnly
+	exposure := store.DecisionExposure{Seq: view.seq}
 	task, err := store.GetTask(ctx, u, tenant, a.Task)
 	if err != nil {
 		return store.ConnectorCall{}, err
@@ -225,7 +236,22 @@ func callConnector(ctx context.Context, pool *pgxpool.Pool, tenant ids.TenantID,
 	if err != nil {
 		return store.ConnectorCall{}, err
 	}
+	// applyExposure returns permission, the existing checks' result, as the
+	// tenant's exposure rules leave it, and records the evaluation.
+	applyExposure := func(permission identity.Permission) identity.Permission {
+		if !view.rules {
+			return permission
+		}
+		decision := policy.DecideExposure(request.Action, permission, view.reading)
+		exposure.Rules = &decision
+		return decision.With
+	}
 	deny := func(reason ...identity.DenialReason) (store.ConnectorCall, error) {
+		// Unless a rule refused the call, an existing check did. Record its
+		// never, in place of any evaluation made before that check ran.
+		if !slices.Contains(reason, identity.DenialExposed) {
+			applyExposure(identity.PermissionNever)
+		}
 		use, _, err := identity.Authorize(request, nil, policy, now)
 		if err != nil {
 			return store.ConnectorCall{}, err
@@ -324,22 +350,33 @@ func callConnector(ctx context.Context, pool *pgxpool.Pool, tenant ids.TenantID,
 			return call, u.Commit(ctx)
 		}
 		request.Operation = call.Operation
+		opened, err := store.GetCallExposure(ctx, u, tenant, call.Operation)
+		if err != nil {
+			return call, err
+		}
+		view.reading.ReadOnly = opened.Rules != nil && opened.Rules.ReadOnly
 	} else {
 		call = store.ConnectorCall{Tenant: tenant, Operation: operation, Attempt: attempt, Task: task.ID, Connection: connection, ConnectionGrant: grant.ID, Provider: c.Provider, Tool: tool, Input: input, InputDigest: request.InputDigest, CreatedAt: now, UpdatedAt: now}
 	}
+	permission := applyExposure(policy.Effective(request.Action))
+	exposed := permission == identity.PermissionNever
+	if exposed && !existing {
+		return deny(identity.DenialExposed)
+	}
 	// denyApproval refuses a call awaiting approval whose approval can no
-	// longer be used: expired, revoked, issued under an older policy, or with
-	// a seal that will never verify. The call is settled denied with the
-	// refused use, so a retry is refused at the denied check above instead of
-	// recording the use again, and the call needs a new approval.
-	denyApproval := func() (store.ConnectorCall, error) {
+	// longer be used: expired, revoked, issued under an older policy, with a
+	// seal that will never verify, or refused by an exposure rule. The call is
+	// settled denied with the refused use, so a retry is refused at the denied
+	// check above instead of recording the use again, and the call needs a new
+	// approval.
+	denyApproval := func(reason ...identity.DenialReason) (store.ConnectorCall, error) {
 		if err := store.DecideConnectorCall(ctx, u, tenant, call.Operation, nil, now); err != nil {
 			return call, err
 		}
-		return deny()
+		return deny(reason...)
 	}
 	var authority *identity.AuthorityGrant
-	if policy.Effective(request.Action) == identity.PermissionAlways {
+	if permission == identity.PermissionAlways {
 		id, err := ids.New[ids.Grant]()
 		if err != nil {
 			return call, err
@@ -371,18 +408,25 @@ func callConnector(ctx context.Context, pool *pgxpool.Pool, tenant ids.TenantID,
 			}
 		}
 		if authority == nil {
-			native, err := store.GetAttentionNative(ctx, u, tenant, c.Provider, "connector:"+call.Operation.String())
-			if err != nil {
-				return call, err
-			}
-			attention, err := store.GetAttention(ctx, u, tenant, native.Attention)
+			attention, err := connectorAttention(ctx, u, call)
 			if err != nil {
 				return call, err
 			}
 			if attention.State != lifecycle.AttentionPending {
 				return deny()
 			}
+			if exposed {
+				// The attempt was exposed to more while the approval waited.
+				// Close it, so nobody approves a call that would be refused.
+				if err := closeConnectorApproval(ctx, u, a, attention, call.Operation, lifecycle.AttentionCancel, now); err != nil {
+					return call, err
+				}
+				return deny(identity.DenialExposed)
+			}
 			return call, ErrConnectorApprovalPending
+		}
+		if exposed {
+			return denyApproval(identity.DenialExposed)
 		}
 	} else {
 		open, err := store.ListOpenAttentionByAttempt(ctx, u, tenant, attempt)
@@ -458,6 +502,19 @@ func callConnector(ctx context.Context, pool *pgxpool.Pool, tenant ids.TenantID,
 	if existing {
 		if err := store.DecideConnectorCall(ctx, u, tenant, call.Operation, &execution, now); err != nil {
 			return call, err
+		}
+		if authority.Mode == identity.GrantStanding {
+			// The policy stopped asking while the approval waited, so nothing
+			// is left for a person to decide.
+			attention, err := connectorAttention(ctx, u, call)
+			if err != nil {
+				return call, err
+			}
+			if attention.State == lifecycle.AttentionPending {
+				if err := endApprovalWait(ctx, u, a, attention, lifecycle.AttentionCancel, now); err != nil {
+					return call, err
+				}
+			}
 		}
 	} else {
 		call.State = store.CallAuthorized
@@ -753,25 +810,8 @@ func ExpireConnectorApprovals(ctx context.Context, pool *pgxpool.Pool, tenant id
 			} else if connection.State == lifecycle.ConnectionActive && grant.State == lifecycle.ConnectionGrantActive && now.Before(grant.ExpiresAt) {
 				return nil
 			}
-			tr, err := connectorTransition(now)
-			if err != nil {
+			if err := closeConnectorApproval(ctx, u, attempt, attention, p.operation, event, now); err != nil {
 				return err
-			}
-			tr.ExpectedVersion = attention.Version
-			if _, _, err := store.ApplyAttention(ctx, u, tenant, attention.ID, event, tr); err != nil {
-				return err
-			}
-			if err := store.DecideConnectorCall(ctx, u, tenant, p.operation, nil, now); err != nil {
-				return err
-			}
-			if attempt.State == lifecycle.AttemptWaitingInput {
-				step := progress.Step{UOW: u, Tenant: tenant, Actor: tr.Actor, At: now}
-				if _, _, _, err := step.Attempt(ctx, p.attempt, lifecycle.AttemptResume, ""); err != nil {
-					return err
-				}
-				if _, err := step.Task(ctx, attempt.Task, lifecycle.TaskInputResolved); err != nil {
-					return err
-				}
 			}
 			return u.Commit(ctx)
 		}()
@@ -782,18 +822,56 @@ func ExpireConnectorApprovals(ctx context.Context, pool *pgxpool.Pool, tenant id
 	return nil
 }
 
+// closeConnectorApproval ends a pending approval that can no longer authorize
+// its call: it settles the call denied and lets the waiting attempt continue.
+// The caller holds the attempt's row lock.
+func closeConnectorApproval(ctx context.Context, u *store.UnitOfWork, attempt lifecycle.Attempt, attention lifecycle.AttentionRequest, operation ids.OperationID, event lifecycle.AttentionEvent, now time.Time) error {
+	if err := store.DecideConnectorCall(ctx, u, attempt.Tenant, operation, nil, now); err != nil {
+		return err
+	}
+	return endApprovalWait(ctx, u, attempt, attention, event, now)
+}
+
+// endApprovalWait closes a pending approval without a decision and lets the
+// waiting attempt and task continue. It leaves the call to the caller, which
+// holds the attempt's row lock.
+func endApprovalWait(ctx context.Context, u *store.UnitOfWork, attempt lifecycle.Attempt, attention lifecycle.AttentionRequest, event lifecycle.AttentionEvent, now time.Time) error {
+	tr, err := connectorTransition(now)
+	if err != nil {
+		return err
+	}
+	tr.ExpectedVersion = attention.Version
+	if _, _, err := store.ApplyAttention(ctx, u, attempt.Tenant, attention.ID, event, tr); err != nil {
+		return err
+	}
+	if attempt.State != lifecycle.AttemptWaitingInput {
+		return nil
+	}
+	step := progress.Step{UOW: u, Tenant: attempt.Tenant, Actor: tr.Actor, At: now}
+	if _, _, _, err := step.Attempt(ctx, attempt.ID, lifecycle.AttemptResume, ""); err != nil {
+		return err
+	}
+	_, err = step.Task(ctx, attempt.Task, lifecycle.TaskInputResolved)
+	return err
+}
+
+// connectorAttention returns the approval request opened for a call.
+func connectorAttention(ctx context.Context, u *store.UnitOfWork, call store.ConnectorCall) (lifecycle.AttentionRequest, error) {
+	native, err := store.GetAttentionNative(ctx, u, call.Tenant, call.Provider, "connector:"+call.Operation.String())
+	if err != nil {
+		return lifecycle.AttentionRequest{}, err
+	}
+	return store.GetAttention(ctx, u, call.Tenant, native.Attention)
+}
+
 // deniedByPerson reports whether a denied call was refused by a person's
 // decision on its approval request, rather than by the request or its grant
 // expiring, a revocation, or a seal that will never verify.
 func deniedByPerson(ctx context.Context, u *store.UnitOfWork, tenant ids.TenantID, call store.ConnectorCall) (bool, error) {
-	native, err := store.GetAttentionNative(ctx, u, tenant, call.Provider, "connector:"+call.Operation.String())
+	attention, err := connectorAttention(ctx, u, call)
 	if errors.Is(err, store.ErrNotFound) {
 		return false, nil
 	}
-	if err != nil {
-		return false, err
-	}
-	attention, err := store.GetAttention(ctx, u, tenant, native.Attention)
 	if err != nil {
 		return false, err
 	}

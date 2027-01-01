@@ -20,6 +20,8 @@ var contractPackages = []string{"../../identity", "../../lifecycle", "../../cont
 var nestedRecords = map[string]string{
 	"Scope":             "identity/common.schema.json#/$defs/scope",
 	"DenyPolicy":        "identity/policy.schema.json#/properties/denies",
+	"ExposureRules":     "identity/policy.schema.json#/properties/exposure",
+	"ExposureRule":      "identity/policy.schema.json#/$defs/exposureRule",
 	"Actor":             "lifecycle/audit-event.schema.json#/$defs/actor",
 	"TurnFailure":       "lifecycle/turn-end.schema.json#/properties/failure",
 	"SpendTerms":        "lifecycle/common.schema.json#/$defs/spendTerms",
