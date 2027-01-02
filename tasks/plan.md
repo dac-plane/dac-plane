@@ -1,14 +1,13 @@
-# Dial the exec Service only once kube-proxy routes it
+# Open the exec-server connection again when it fails
 
-Tracker: [#248](https://github.com/dac-plane/dac-plane/issues/248). The dial's phases and the fuller failure dump landed
-in [#249](https://github.com/dac-plane/dac-plane/pull/249); this finds and fixes the cause.
+Tracker: [#248](https://github.com/dac-plane/dac-plane/issues/248). [#263](https://github.com/dac-plane/dac-plane/pull/263)
+fixed the qualification; this fixes the product, whose Codex adapter is exposed to the same gap.
 
-1. Reproduce the hang in a disposable kind cluster: dial a Service while its first endpoint becomes ready. Verify that a
-   dial can hang while later ones connect, and that connection tracking holds it untranslated.
-2. Rule out the other suspect: repeat with the adapter's network policies, and with a fresh client pod against a Service
-   that has settled.
-3. In the qualification, wait for kube-proxy's translation rule for the Service, then dial once. Remove the retry on a
-   refused connection. Verify that no dial is refused or hangs once the rule exists.
-4. Run the whole qualification repeatedly.
+1. Measure in a disposable kind cluster how long kube-proxy takes to route the exec Service after the environment is
+   recorded as running, and how soon the adapter's first connection follows.
+2. Hold the Service in each state before it is routed, across a real attempt's first connection. Verify what the
+   attempt, a bare dial and Codex 0.165.0 do.
+3. In the exec-server client, open a new TCP connection when one is refused or hangs, for a bounded time. Verify with
+   tests that fail without it, and repeat step 2.
 
-Out of scope: when the Kubernetes environment adapter reports an environment as running.
+Out of scope: a start that fails before the adapter journals it, which leaves the attempt reconciling.
