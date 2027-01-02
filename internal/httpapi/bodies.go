@@ -36,6 +36,9 @@ type SubmitTaskRequest struct {
 	Ceiling             uint64           `json:"ceiling"`
 	Amount              uint64           `json:"amount"`
 	Spend               bool             `json:"spend,omitempty"`
+	// ExternalContent declares that the objective or acceptance criteria carry
+	// third-party content. It can only add exposure.
+	ExternalContent bool `json:"external_content,omitempty"`
 }
 
 // Validate reports whether the body is well formed.

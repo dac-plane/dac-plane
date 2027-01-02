@@ -434,3 +434,29 @@ func TestRefusedApprovalRecordsNever(t *testing.T) {
 		t.Fatalf("refused use = %s %+v, want never with and without the rules", outcome, d)
 	}
 }
+
+// TestDeclaredBriefOnlyTightens covers #243: a declaration makes an
+// observed-exposure rule ask from the first call and names the brief, and a
+// rule on the brief's unknown authorship still applies.
+func TestDeclaredBriefOnlyTightens(t *testing.T) {
+	s := newSurface(t)
+	declared := s.submitBody()
+	declared.ExternalContent = true
+
+	s.setExposure(t, ruleFor(commentAction, identity.ExposureRule{OnObserved: identity.ExposureAsk}))
+	prepareExposureCall(t, s, "undeclared").call(t, s, "first")
+	e := prepareExposureCallFor(t, s, "declared-ask", declared)
+	if _, err := e.try(s, "create_comment", `{"number":7,"body":"x"}`); !errors.Is(err, application.ErrConnectorApprovalPending) {
+		t.Fatalf("first call of a declared brief = %v, want an approval", err)
+	}
+	body, _ := e.proposal(t, s)
+	if want := []httpapi.ExposureReasonBody{{Level: store.ExposureObserved, Channel: identity.ChannelBrief}}; !slices.Equal(body.ExposureReasons, want) {
+		t.Fatalf("reasons = %+v, want %+v", body.ExposureReasons, want)
+	}
+
+	s.setExposure(t, ruleFor(commentAction, identity.ExposureRule{OnUnknown: identity.ExposureDeny, UnknownChannels: []identity.ExposureChannel{identity.ChannelBrief}}))
+	e = prepareExposureCallFor(t, s, "declared-unknown", declared)
+	if _, err := e.try(s, "create_comment", `{"number":7,"body":"x"}`); !errors.Is(err, application.ErrConnectorDenied) {
+		t.Fatalf("a declared brief escaped the rule on its unknown authorship: %v", err)
+	}
+}

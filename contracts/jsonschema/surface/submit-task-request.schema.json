@@ -90,6 +90,10 @@
     },
     "spend": {
       "type": "boolean"
+    },
+    "external_content": {
+      "description": "Declares that the objective or acceptance criteria carry content from a third party, such as a pasted email or issue. It is recorded as observed exposure and can only tighten decisions. Leaving it out, or sending false, establishes nothing about the brief.",
+      "type": "boolean"
     }
   }
 }

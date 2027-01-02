@@ -153,7 +153,8 @@ type sendParams struct {
 		Push              json.RawMessage `json:"taskPushNotificationConfig"`
 	} `json:"configuration"`
 	Metadata struct {
-		Deadline time.Time `json:"dacPlaneDeadline"`
+		Deadline        time.Time `json:"dacPlaneDeadline"`
+		ExternalContent bool      `json:"dacPlaneExternalContent"`
 	} `json:"metadata"`
 }
 
@@ -184,6 +185,11 @@ func (h *handler) sendMessage(w http.ResponseWriter, r *http.Request, e endpoint
 			writeTaskError(w, call.ID, http.StatusNotFound)
 			return
 		}
+		if args.Metadata.ExternalContent {
+			// Only a brief's declaration is recorded; refuse instead of dropping it.
+			writeRPCError(w, call.ID, -32602, "dacPlaneExternalContent applies only to a new task")
+			return
+		}
 		if !h.continueTask(w, r, e, call.ID, id, args.Message) {
 			return
 		}
@@ -203,6 +209,9 @@ func (h *handler) sendMessage(w http.ResponseWriter, r *http.Request, e endpoint
 		}
 		if !args.Metadata.Deadline.IsZero() {
 			payload["deadline"] = args.Metadata.Deadline.UTC()
+		}
+		if args.Metadata.ExternalContent {
+			payload["external_content"] = true
 		}
 		var submitted taskView
 		status, _ := h.callSurface(r.Context(), e, http.MethodPost, "/tasks", payload, commandKey("send", e, args.Message.ID), "", &submitted)

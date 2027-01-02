@@ -146,7 +146,9 @@ The record is append-only and kept at two levels that are never merged:
 - **Observed**: each connector result, recorded by its digest in the
   transaction that stores the result, before the agent receives it. The
   result's content is never copied into the record. A result withheld from
-  the agent, for example after its grant is revoked, is recorded too.
+  the agent, for example after its grant is revoked, is recorded too. So is a
+  brief its submitter [declared](#external-content) to carry third-party
+  content.
 - **Unknown**: what dac-plane cannot see. Every new attempt records its brief
   and the channels into it: sandbox reads, hosted model tools, local
   execution, the runtime host's egress and the environment's network. Some can
@@ -154,7 +156,8 @@ The record is append-only and kept at two levels that are never merged:
 
 An attempt restarted from another's recovery context by a migration carries
 that attempt's record with it. A reworked attempt starts from the brief alone,
-so it carries nothing from the attempt before it. Sub-agents share their
+so it carries nothing from the attempt before it but the brief's declaration.
+Sub-agents share their
 attempt's record.
 
 Each connector decision records how far into the record it read, and what an
@@ -165,6 +168,19 @@ Recording starts once the database is migrated to schema 26. An attempt that
 started earlier is first recorded with a `before_recording` entry, so what it
 received before then is never taken as absent. The task's events announce each
 entry by its kind and level only (see [events](surface-api.md#events)).
+
+### Declare third-party content in a brief { #external-content }
+
+If your product puts text from outside into a brief, such as a customer's email
+or an issue body, submit the task with `external_content: true`. Over A2A, set
+`metadata.dacPlaneExternalContent`. dac-plane then records the brief as
+observed exposure, so an [exposure rule](#exposure-rules) on observed exposure
+applies from the agent's first connector call.
+
+The declaration can only tighten a decision. The brief also stays on the unknown
+list, and leaving the declaration out says nothing about the brief: dac-plane
+never treats it as trusted. Keep the field the same when you retry a
+submission.
 
 ### Close a channel { #closed-channels }
 
@@ -201,7 +217,8 @@ can only tighten a decision, never loosen it.
 Use `ask` on observed exposure for actions that send data out of your company,
 such as posting a comment or sending mail. The call then runs without asking
 until the agent has received a connector result, and needs an approval after
-that. Leave the rest on `monitor`. An `ask` on unknown exposure asks on every
+that. If the brief was [declared](#external-content) to carry third-party
+content, the first call needs one too. Leave the rest on `monitor`. An `ask` on unknown exposure asks on every
 call of that action, because the brief and sandbox reads are always unknown. To
 ask only when a channel you expect to be closed is not, list that channel in
 `unknown_channels`.
@@ -210,7 +227,8 @@ Before you enforce a rule,
 [count the approvals it would add](../operate/index.md#exposure-monitoring).
 
 The approval lists why it was raised: the connection, tool and operation of each
-result the attempt received, and each unseen channel the rule covers. It never
+result the attempt received, a brief declared to carry third-party content, and
+each unseen channel the rule covers. It never
 includes the results' content. An approval covers that one call; the next one
 asks again.
 
