@@ -9,7 +9,7 @@ require (
 	github.com/aws/aws-sdk-go-v2/credentials v1.22.3
 	github.com/aws/aws-sdk-go-v2/service/s3 v1.119.3
 	github.com/aws/smithy-go v1.32.0
-	github.com/dac-plane/dac-plane/adapterkit v0.8.1 // x-release-please-version
+	github.com/dac-plane/dac-plane/adapterkit v0.9.0 // x-release-please-version
 	github.com/santhosh-tekuri/jsonschema/v6 v6.0.3
 )
 

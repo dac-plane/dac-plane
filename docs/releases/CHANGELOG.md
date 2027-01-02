@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.9.0](https://github.com/dac-plane/dac-plane/compare/v0.8.1...v0.9.0) (2027-01-02)
+
+
+### Features
+
+* **connectors:** add a web search connector ([#257](https://github.com/dac-plane/dac-plane/issues/257)) ([9cb6186](https://github.com/dac-plane/dac-plane/commit/9cb6186c199d05b543740284207844ceda37e45a))
+* **connectors:** record what each attempt has been exposed to ([#247](https://github.com/dac-plane/dac-plane/issues/247)) ([0a2f7c7](https://github.com/dac-plane/dac-plane/commit/0a2f7c72b181bb071a91bbef823dd2fd8b96de22))
+* **contracts:** let adapters declare closed exposure channels ([#261](https://github.com/dac-plane/dac-plane/issues/261)) ([bf09fa1](https://github.com/dac-plane/dac-plane/commit/bf09fa1783eb0646c26105311b1097672e94fde9))
+* **policy:** add exposure rules to tenant policy ([#260](https://github.com/dac-plane/dac-plane/issues/260)) ([dc25a06](https://github.com/dac-plane/dac-plane/commit/dc25a068738468215d2cf0452987571f429d53cd))
+* **surface:** let a submitter declare third-party content in a brief ([#262](https://github.com/dac-plane/dac-plane/issues/262)) ([57aa3d4](https://github.com/dac-plane/dac-plane/commit/57aa3d40b6ed64d174847f5882e30340961d50fe))
+
+
+### Bug Fixes
+
+* **environment:** update vulnerable npm packages in the E2B qualification tools ([#259](https://github.com/dac-plane/dac-plane/issues/259)) ([de5adcb](https://github.com/dac-plane/dac-plane/commit/de5adcbd3cca549852b90578eaab7714e6aa5844))
+
 ## [0.8.1](https://github.com/dac-plane/dac-plane/compare/v0.8.0...v0.8.1) (2026-12-28)
 
 
