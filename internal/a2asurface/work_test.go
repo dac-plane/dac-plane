@@ -357,13 +357,12 @@ func TestExternalContentDeclaration(t *testing.T) {
 			t.Fatalf("undeclared submission = %+v", undeclared)
 		}
 	}
-	for name, got := range map[string]string{
-		"a reply":       send(fmt.Sprintf(`"taskId":%q,`, taskID), `{"dacPlaneExternalContent":true}`),
-		"a wrong value": send("", `{"dacPlaneExternalContent":"yes"}`),
-	} {
-		if !strings.Contains(got, `"code":-32602`) {
-			t.Errorf("%s = %s, want it refused", name, got)
-		}
+	// Any reply to this task is refused, so the message shows which check did it.
+	if got := send(fmt.Sprintf(`"taskId":%q,`, taskID), `{"dacPlaneExternalContent":true}`); !strings.Contains(got, "applies only to a new task") {
+		t.Errorf("declared reply = %s, want the declaration refused", got)
+	}
+	if got := send("", `{"dacPlaneExternalContent":"yes"}`); !strings.Contains(got, `"code":-32602`) {
+		t.Errorf("declaration of a wrong type = %s, want it refused", got)
 	}
 	if len(submissions) != 3 {
 		t.Fatal("a refused message was submitted")
