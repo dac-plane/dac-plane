@@ -10,9 +10,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"net/url"
 	"path"
+	"time"
 
 	"github.com/coder/websocket"
 )
@@ -22,7 +24,47 @@ const (
 	maxMessageBytes = 128 << 20
 	// maxFiles bounds a walk of a workspace the agent controls.
 	maxFiles = 10_000
+	// connectTimeout bounds one TCP connection. It leaves room to resend a lost
+	// SYN once.
+	connectTimeout = 3 * time.Second
+	// connectWindow bounds all of them, within the 30 seconds that dac-plane
+	// waits for a start.
+	connectWindow = 20 * time.Second
+	connectPause  = 250 * time.Millisecond
 )
+
+// httpClient is http.DefaultClient with connections that are opened again.
+var httpClient = func() *http.Client {
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.DialContext = reconnecting((&net.Dialer{Timeout: connectTimeout}).DialContext)
+	return &http.Client{Transport: transport}
+}()
+
+type dialFunc func(ctx context.Context, network, address string) (net.Conn, error)
+
+// reconnecting opens a new connection when one fails or hangs, until
+// connectWindow ends. An environment is running before the network routes to it
+// everywhere: a Kubernetes Service can still refuse a connection, or leave one
+// hanging that was opened while kube-proxy switched its rules, however long it
+// waits. Only a new connection gets through (#248). Nothing was sent on the
+// failed one, so opening another repeats no effect.
+func reconnecting(dial dialFunc) dialFunc {
+	return func(ctx context.Context, network, address string) (net.Conn, error) {
+		window, cancel := context.WithTimeout(ctx, connectWindow)
+		defer cancel()
+		for {
+			conn, err := dial(window, network, address)
+			if err == nil {
+				return conn, nil
+			}
+			select {
+			case <-window.Done():
+				return nil, err
+			case <-time.After(connectPause):
+			}
+		}
+	}
+}
 
 // File is a regular file found in a workspace.
 type File struct {
@@ -44,7 +86,7 @@ type rpcError struct {
 // roots, unlike the adapter's own client, because the endpoint is the provider's
 // public port host rather than dac-plane.
 func Dial(ctx context.Context, endpoint, token string) (*Client, error) {
-	conn, resp, err := websocket.Dial(ctx, endpoint, &websocket.DialOptions{HTTPHeader: http.Header{"Authorization": {"Bearer " + token}}})
+	conn, resp, err := websocket.Dial(ctx, endpoint, &websocket.DialOptions{HTTPClient: httpClient, HTTPHeader: http.Header{"Authorization": {"Bearer " + token}}})
 	if resp != nil && resp.Body != nil {
 		_ = resp.Body.Close()
 	}
