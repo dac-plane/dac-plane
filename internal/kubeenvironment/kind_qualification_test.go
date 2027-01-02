@@ -12,7 +12,6 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptrace"
@@ -22,7 +21,6 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
-	"syscall"
 	"testing"
 	"time"
 
@@ -115,6 +113,7 @@ func TestKindEnvironment(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	waitServiceRouted(ctx, t, kubectl, name)
 	kubectl(params, "-n", "dac-plane", "exec", "-i", "qualification-runtime", "--",
 		"env", "KUBE_QUALIFICATION_IN_POD=1", "/usr/local/bin/qualification.test", "-test.run=^TestKindExecClient$")
 	t.Log("authenticated WSS exec completed in the attempt pod")
@@ -165,6 +164,31 @@ if curl --noproxy '*' -fsS --max-time 3 "$2" >/dev/null 2>&1; then exit 1; fi`,
 	t.Log("stop confirmed that the pod and service were deleted")
 }
 
+// waitServiceRouted waits until kube-proxy translates the exec Service's address
+// to the pod. The pod's readiness does not show that: until kube-proxy catches
+// up, it rejects connections to a Service without endpoints, and it lifts the
+// reject and adds the translation in two commits. A connection opened between
+// them is neither refused nor translated, and connection tracking then sends
+// each of its retransmissions the same way, so it hangs until its deadline (#248).
+func waitServiceRouted(ctx context.Context, t *testing.T, kubectl func([]byte, ...string) string, service string) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(ctx, 25*time.Second)
+	defer cancel()
+	comment := `"` + qualificationNamespace + "/" + service + `:exec"`
+	for {
+		for rule := range strings.Lines(kubectl(nil, "-n", "kube-system", "exec", "daemonset/kube-proxy", "--", "iptables-save", "-t", "nat")) {
+			if strings.Contains(rule, comment) && strings.Contains(rule, "-j DNAT") {
+				return
+			}
+		}
+		select {
+		case <-ctx.Done():
+			t.Fatalf("kube-proxy did not route the exec Service: %v", ctx.Err())
+		case <-time.After(250 * time.Millisecond):
+		}
+	}
+}
+
 type qualificationExec struct {
 	URL, Token string
 	CA         []byte
@@ -179,14 +203,13 @@ func qualificationHTTPClient(t *testing.T, pem []byte) *http.Client {
 	return &http.Client{Transport: &http.Transport{TLSClientConfig: &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12}}}
 }
 
-// dialTrace records how far the latest exec dial got, so a failure shows
+// dialTrace records how far the exec dial got, so a failure shows
 // whether it stalled in DNS, TCP connect, TLS or the upgrade response. It
 // records addresses and errors only: no headers, token or payload.
 type dialTrace struct {
-	start    time.Time
-	mu       sync.Mutex
-	attempts int
-	events   []string
+	start  time.Time
+	mu     sync.Mutex
+	events []string
 }
 
 func traceDial(ctx context.Context) (context.Context, *dialTrace) {
@@ -213,15 +236,6 @@ func traceDial(ctx context.Context) (context.Context, *dialTrace) {
 	}), d
 }
 
-// attempt starts a new dial attempt and keeps only its events, so retries on
-// a refused connection cannot grow the trace.
-func (d *dialTrace) attempt() {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	d.attempts++
-	d.events = d.events[:0]
-}
-
 func (d *dialTrace) add(format string, args ...any) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -231,7 +245,7 @@ func (d *dialTrace) add(format string, args ...any) {
 func (d *dialTrace) String() string {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	return fmt.Sprintf("dial attempt %d (times since the first attempt):\n%s", d.attempts, strings.Join(d.events, "\n"))
+	return strings.Join(d.events, "\n")
 }
 
 func TestKindExecClient(t *testing.T) {
@@ -254,19 +268,9 @@ func TestKindExecClient(t *testing.T) {
 		HTTPClient: qualificationHTTPClient(t, config.CA),
 		HTTPHeader: http.Header{"Authorization": {"Bearer " + config.Token}},
 	}
-	trace.attempt()
+	// One dial: kube-proxy already routes the Service, so a refusal or a hang
+	// here is a failure to report, not a start to wait out.
 	conn, _, err := websocket.Dial(ctx, config.URL, options)
-	// The pod readiness probe reaches the pod IP directly. Service routing
-	// can still be converging when the runtime pod first tries the ClusterIP.
-	for errors.Is(err, syscall.ECONNREFUSED) {
-		select {
-		case <-ctx.Done():
-			t.Fatalf("exec Service did not become reachable: %v (%v)", ctx.Err(), err)
-		case <-time.After(250 * time.Millisecond):
-		}
-		trace.attempt()
-		conn, _, err = websocket.Dial(ctx, config.URL, options)
-	}
 	if err != nil {
 		t.Fatal(err)
 	}
