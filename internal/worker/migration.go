@@ -615,7 +615,8 @@ func (w *Worker) allocateMigrationTargetTx(ctx context.Context, u *store.UnitOfW
 	}
 	// The target restarts from the source's recovery context, so it carries
 	// the source's exposure beside its own (ADR-0036). The source is locked.
-	if err := application.RecordAttemptStart(ctx, u, tenant, target.ID, now.UTC()); err != nil {
+	// CarryExposure brings any declaration about the brief with the rest.
+	if err := application.RecordAttemptStart(ctx, u, tenant, target.ID, false, now.UTC()); err != nil {
 		return err
 	}
 	if err := application.CarryExposure(ctx, u, tenant, source.ID, target.ID, now.UTC()); err != nil {

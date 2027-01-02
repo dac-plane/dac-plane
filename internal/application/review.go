@@ -211,8 +211,13 @@ func scheduleRework(ctx context.Context, u *unit, task lifecycle.Task, previous 
 		return submission{}, err
 	}
 	// A reworked attempt starts from the brief alone: no earlier result or
-	// context reaches it, so it carries no earlier exposure (ADR-0036).
-	if err := RecordAttemptStart(ctx, u.uow, task.Tenant, attempt.ID, u.at); err != nil {
+	// context reaches it, so it carries no earlier exposure (ADR-0036) except
+	// what the submitter declared about that same brief.
+	declared, err := briefDeclared(ctx, u.uow, task.Tenant, previous.ID)
+	if err != nil {
+		return submission{}, err
+	}
+	if err := RecordAttemptStart(ctx, u.uow, task.Tenant, attempt.ID, declared, u.at); err != nil {
 		return submission{}, err
 	}
 	budget, err := store.GetBudgetForUpdateByTaskUnit(ctx, u.uow, task.Tenant, task.ID, t.Unit)

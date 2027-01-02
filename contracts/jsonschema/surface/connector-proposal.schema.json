@@ -56,6 +56,16 @@
             }
           },
           {
+            "description": "A brief whose submitter declared that it carries third-party content.",
+            "type": "object",
+            "required": ["level", "channel"],
+            "additionalProperties": false,
+            "properties": {
+              "level": { "const": "observed" },
+              "channel": { "const": "brief" }
+            }
+          },
+          {
             "description": "A channel into the attempt that dac-plane cannot see.",
             "type": "object",
             "required": ["level", "channel"],

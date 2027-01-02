@@ -39,8 +39,13 @@ type exposureCall struct {
 
 func prepareExposureCall(t *testing.T, s *surface, key string) exposureCall {
 	t.Helper()
+	return prepareExposureCallFor(t, s, key, s.submitBody())
+}
+
+func prepareExposureCallFor(t *testing.T, s *surface, key string, body httpapi.SubmitTaskRequest) exposureCall {
+	t.Helper()
 	submission := decodeInto[httpapi.SubmissionBody](t, s.do(t, call{
-		method: http.MethodPost, path: "/tasks", as: "owner", key: key, body: s.submitBody(),
+		method: http.MethodPost, path: "/tasks", as: "owner", key: key, body: body,
 	}), http.StatusCreated)
 	connection, wire, connector := prepareConnectorReview(t, s, submission)
 	grant, err := lifecycle.NewConnectionGrant(mustID[ids.ConnGrant](t), connection, s.owner, lifecycle.ConnectionGrantTerms{

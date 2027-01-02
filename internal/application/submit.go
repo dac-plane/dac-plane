@@ -49,6 +49,10 @@ type SubmitTask struct {
 	// Brief is the product-owned requested outcome delivered to every runtime
 	// attempt. It contains no provider or environment configuration.
 	Brief lifecycle.ExecutionBrief
+	// ExternalContent is the submitter's declaration that the brief carries
+	// third-party content. It only adds exposure; leaving it out establishes
+	// nothing (ADR-0036).
+	ExternalContent bool
 	// Demand is the scheduling hint, person or background; empty means
 	// background.
 	Demand contracts.Demand
@@ -80,6 +84,8 @@ type submitPayload struct {
 	Ceiling             uint64   `json:"ceiling"`
 	Amount              uint64   `json:"amount"`
 	Spend               bool     `json:"spend"`
+	// Omitted when false, so submissions recorded before it keep their digest.
+	ExternalContent bool `json:"external_content,omitempty"`
 }
 
 // submission is the outcome a submit_task record stores: the identities the
@@ -248,7 +254,7 @@ func Submit(ctx context.Context, pool *pgxpool.Pool, cmd SubmitTask) (Submission
 		Agent: cmd.Agent.String(), MessageID: cmd.MessageID, Context: cmd.Context.String(),
 		Provider: cmd.Provider.String(), EnvironmentProvider: cmd.EnvironmentProvider.String(), Objective: cmd.Brief.Objective, AcceptanceCriteria: cmd.Brief.AcceptanceCriteria,
 		Demand: string(cmd.Demand), Deadline: cmd.Deadline.Format(time.RFC3339Nano),
-		Unit: string(cmd.Unit), Ceiling: cmd.Ceiling, Amount: cmd.Amount, Spend: cmd.Spend,
+		Unit: string(cmd.Unit), Ceiling: cmd.Ceiling, Amount: cmd.Amount, Spend: cmd.Spend, ExternalContent: cmd.ExternalContent,
 	})
 	if err != nil {
 		return Submission{}, err
@@ -382,7 +388,7 @@ func submit(ctx context.Context, u *unit, cmd SubmitTask) (json.RawMessage, erro
 	if _, _, err := store.InsertAttempt(ctx, u.uow, attempt); err != nil {
 		return nil, err
 	}
-	if err := RecordAttemptStart(ctx, u.uow, tenant, attempt.ID, cmd.At); err != nil {
+	if err := RecordAttemptStart(ctx, u.uow, tenant, attempt.ID, cmd.ExternalContent, cmd.At); err != nil {
 		return nil, err
 	}
 

@@ -64,6 +64,13 @@ Errors are [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) problem documents,
 | `428` | `If-Match` missing. | Send it. |
 | `503` | The operation needs a database migration that has not run yet, during an upgrade. | Retry after the upgrade completes. |
 
+## Third-party content in a brief
+
+Set `external_content` to `true` on `POST /tasks` when the objective or acceptance criteria carry text from outside your
+company, such as a pasted email. It can only add to the attempt's
+[exposure record](connectors.md#external-content). Until the database is migrated to schema 26 such a submission gets
+`503`, because the declaration could not be recorded.
+
 ## Agents
 
 An agent is a named role your tenant delegates work to: a name, a role, optional standing instructions, and the
@@ -190,8 +197,9 @@ that matches its `action_digest` is refused with `409` and `decision_not_allowed
 available. While a deployment has not run the migration that stores proposals, approvals are decided as before.
 Connector proposals use their separate `/attention/{attention}/connector-call` route. When an
 [exposure rule](connectors.md#exposure-rules) asked for the approval, the proposal has `exposure_reasons`: one entry
-for each connector result (`level` `observed`, with `connection_id`, `tool` and `operation_id`) and each channel
-(`level` `unknown`, with `channel`) that matched the rule. Show them to the responder. Over A2A the same list is
+for each connector result (`level` `observed`, with `connection_id`, `tool` and `operation_id`), a brief declared to
+carry third-party content (`level` `observed`, with `channel` `brief`) and each channel (`level` `unknown`, with
+`channel`) that matched the rule. Show them to the responder. Over A2A the same list is
 `exposureReasons` in the approval's data part, and a result's entry names its source with `connectionId`, `tool` and
 `operationId`.
 

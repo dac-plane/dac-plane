@@ -316,3 +316,56 @@ func TestTextReply(t *testing.T) {
 		})
 	}
 }
+
+// A declaration reaches the submission, is left out when it is not made, and is
+// refused on a reply, where nothing would record it.
+func TestExternalContentDeclaration(t *testing.T) {
+	const api = "/v1/tenants/" + tenantID
+	var submissions []map[string]any
+	h := newTestSurface(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method + " " + r.URL.Path {
+		case "GET " + api + "/agents/" + agentID:
+			upstreamAgent(w, "Reviewer", "active", 1)
+		case "POST " + api + "/tasks":
+			var got map[string]any
+			if err := json.NewDecoder(r.Body).Decode(&got); err != nil {
+				t.Error(err)
+			}
+			submissions = append(submissions, got)
+			w.WriteHeader(http.StatusCreated)
+			writeJSON(w, map[string]any{"task": map[string]string{"task_id": taskID}})
+		case "GET " + api + "/tasks/" + taskID:
+			writeJSON(w, map[string]any{"task": map[string]any{"task_id": taskID, "tenant_id": tenantID, "agent": map[string]string{"agent_id": agentID}, "state": "running", "updated_at": time.Date(2026, 12, 29, 1, 0, 0, 0, time.UTC), "version": 2}})
+		default:
+			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+			http.NotFound(w, r)
+		}
+	})
+	send := func(target, metadata string) string {
+		return request(h, "POST", path+"/rpc", "owner", "1.0", fmt.Sprintf(`{"jsonrpc":"2.0","id":1,"method":"SendMessage","params":{"message":{"messageId":"m",%s"role":"ROLE_USER","parts":[{"text":"Summarise this email"}]},"metadata":%s,"configuration":{"returnImmediately":true}}}`, target, metadata)).Body.String()
+	}
+	for _, metadata := range []string{`{"dacPlaneExternalContent":true}`, `{"dacPlaneExternalContent":false}`, `{}`} {
+		if got := send("", metadata); !strings.Contains(got, taskID) {
+			t.Fatalf("submission with %s = %s", metadata, got)
+		}
+	}
+	if len(submissions) != 3 || submissions[0]["external_content"] != true {
+		t.Fatalf("submissions = %+v, want the first declared", submissions)
+	}
+	for _, undeclared := range submissions[1:] {
+		if _, present := undeclared["external_content"]; present {
+			t.Fatalf("undeclared submission = %+v", undeclared)
+		}
+	}
+	for name, got := range map[string]string{
+		"a reply":       send(fmt.Sprintf(`"taskId":%q,`, taskID), `{"dacPlaneExternalContent":true}`),
+		"a wrong value": send("", `{"dacPlaneExternalContent":"yes"}`),
+	} {
+		if !strings.Contains(got, `"code":-32602`) {
+			t.Errorf("%s = %s, want it refused", name, got)
+		}
+	}
+	if len(submissions) != 3 {
+		t.Fatal("a refused message was submitted")
+	}
+}

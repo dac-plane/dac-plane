@@ -36,15 +36,46 @@ func startExposure() []store.Exposure {
 }
 
 // RecordAttemptStart records a new attempt's unknown exposure, in the
-// transaction that inserts it. Before the exposure schema it records nothing
-// (ADR-0011).
-func RecordAttemptStart(ctx context.Context, u *store.UnitOfWork, tenant ids.TenantID, attempt ids.AttemptID, at time.Time) error {
+// transaction that inserts it. declared adds the submitter's statement that the
+// brief carries third-party content, as observed exposure. The brief's unknown
+// entry stays, so a declaration can only add to what a rule matches.
+//
+// Before the exposure schema it records nothing (ADR-0011), and refuses a
+// declaration instead of losing it.
+func RecordAttemptStart(ctx context.Context, u *store.UnitOfWork, tenant ids.TenantID, attempt ids.AttemptID, declared bool, at time.Time) error {
 	available, err := store.ExposureSchemaAvailable(ctx, u)
-	if err != nil || !available {
+	if err != nil {
 		return err
 	}
-	_, err = store.AppendExposure(ctx, u, tenant, attempt, at, startExposure()...)
+	if !available {
+		if declared {
+			return ErrSchemaUnavailable
+		}
+		return nil
+	}
+	entries := startExposure()
+	if declared {
+		entries = append(entries, store.Exposure{Level: store.ExposureObserved, Kind: store.ExposureBrief})
+	}
+	_, err = store.AppendExposure(ctx, u, tenant, attempt, at, entries...)
 	return err
+}
+
+// briefDeclared reports whether the attempt's record holds the submitter's
+// declaration about the brief, its own or carried from an earlier attempt.
+func briefDeclared(ctx context.Context, u *store.UnitOfWork, tenant ids.TenantID, attempt ids.AttemptID) (bool, error) {
+	available, err := store.ExposureSchemaAvailable(ctx, u)
+	if err != nil || !available {
+		return false, err
+	}
+	seq, err := store.LatestExposure(ctx, u, tenant, attempt)
+	if err != nil {
+		return false, err
+	}
+	origins, err := store.ListExposureOrigins(ctx, u, tenant, attempt, seq)
+	return slices.ContainsFunc(origins, func(o store.ExposureOrigin) bool {
+		return o.Level == store.ExposureObserved && o.Kind == store.ExposureBrief
+	}), err
 }
 
 // ensureExposure returns the attempt's last exposure sequence number. An
@@ -109,8 +140,8 @@ func unknownChannel(o store.ExposureOrigin) identity.ExposureChannel {
 }
 
 // ExposureReason is one source behind an approval an exposure rule asked for:
-// an observed connector result, or a channel dac-plane cannot see. It carries
-// no result content.
+// an observed connector result, a brief declared to carry third-party content,
+// or a channel dac-plane cannot see. It carries no content.
 type ExposureReason struct {
 	Level      store.ExposureLevel
 	Channel    identity.ExposureChannel
@@ -140,6 +171,9 @@ func exposureReasons(ctx context.Context, q store.Querier, call store.ConnectorC
 	for _, o := range origins {
 		reason := ExposureReason{Level: o.Level, Connection: o.Connection, Tool: o.Tool, Operation: o.Operation}
 		matched := observed.Asks()
+		if o.Kind == store.ExposureBrief {
+			reason.Channel = identity.ChannelBrief
+		}
 		if o.Level == store.ExposureUnknown {
 			reason.Channel = unknownChannel(o)
 			matched = unknown.Asks() && unknown.MatchesChannel(reason.Channel)

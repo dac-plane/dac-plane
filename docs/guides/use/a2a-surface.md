@@ -60,6 +60,9 @@ belongs to a different agent. Its result contains the task and context identifie
 Send a `ROLE_USER` message with text parts and a stable `messageId` to `SendMessage` or `SendStreamingMessage`.
 Keep the message and its optional `metadata.dacPlaneDeadline` identical across retries. The deadline is
 an absolute RFC 3339 timestamp. Omit it to use one hour from the original submission.
+Set `metadata.dacPlaneExternalContent` to `true` if the message carries
+[third-party content](connectors.md#external-content), and keep it the same across retries. It applies to a new task
+only; a reply that sets it is refused.
 An initial task reserves 100 tokens against a 1,000-token ceiling. The agent profile supplies its providers.
 To start another task for the same agent in an existing conversation, send text with the conversation's
 `contextId` and a new `messageId`. Leave `taskId` out. The conversation belongs to the caller that started it.
